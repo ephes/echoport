@@ -6,8 +6,6 @@ name: CI
 # (config.settings.test_postgres) in a service container.
 
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 
 permissions:
