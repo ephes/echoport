@@ -2,7 +2,7 @@
 
 ## Overview
 
-Backup orchestration service for homelab deployments. Triggers service-owned backup/restore workflows through FastDeploy and stores artifacts in MinIO.
+Backup orchestration service for homelab deployments. Triggers service-owned backup/restore workflows through FastDeploy and stores artifacts in an S3-compatible object store (RustFS in the homelab; MinIO until its retirement in November 2026).
 
 ## Quick Start
 
@@ -43,13 +43,13 @@ User (Dashboard/Cron)
         │
    ┌────┴────┐
    ▼         ▼
-service scripts  MinIO
+service scripts  S3 store (RustFS)
    │
    ▼
 Services (SQLite + PostgreSQL targets)
 ```
 
-Echoport triggers backup and restore deployments via FastDeploy's API. Backup logic lives in service scripts (generic SQLite or dedicated service-owned implementations such as PostgreSQL flows), and artifacts are uploaded to MinIO. See [PRD](specs/2026-01-27_initial_prd.md) for detailed architecture.
+Echoport triggers backup and restore deployments via FastDeploy's API. Backup logic lives in service scripts (generic SQLite or dedicated service-owned implementations such as PostgreSQL flows), and artifacts are uploaded to the S3 store (RustFS). See [PRD](specs/2026-01-27_initial_prd.md) for detailed architecture.
 
 Backup target model note:
 - Targets use `target_mode` with two contracts:
@@ -90,14 +90,14 @@ The restore lists are read-only; restores are still started only from a backup r
 |----------|-------------|
 | `ECHOPORT_RETENTION_MIN_SUCCESS` | Minimum newest SUCCESS backups retained per target beyond age retention (default: `3`; `0` opts into age-only cleanup) |
 | `ECHOPORT_CACHE_DIR` | Lock file location (default: system temp) |
-| `MINIO_ALIASES` | mc aliases a target's `storage_alias` may name, comma-separated (default: `minio,rustfs`; entries are stripped, empty ones dropped); must include `MINIO_ALIAS`, see [MinIO Configuration](#minio-configuration) |
+| `MINIO_ALIASES` | mc aliases a target's `storage_alias` may name, comma-separated (default: `minio,rustfs`; entries are stripped, empty ones dropped); must include `MINIO_ALIAS`, see [Object store (S3) configuration](#object-store-s3-configuration) |
 | `ECHOPORT_STALE_RUN_GRACE_SECONDS` | Grace added to a target's `timeout_seconds` before a still pending/running run is reaped as stale (default: `900`) |
 | `ECHOPORT_LATE_RESULT_WINDOW_SECONDS` | How long after it started a timed-out backup run is checked for a late archive (default: `86400`) |
 | `ECHOPORT_HEALTH_OVERDUE_GRACE_MINUTES` | Minutes after the first missed cron time before `/api/health/` reports a target without a successful run as `overdue` (default: `60`; `0` restores immediate overdue). See [Health Response Contract](docs/adding-backup-targets.md#health-response-contract) |
 
-### MinIO Configuration
+### Object store (S3) configuration
 
-MinIO credentials are configured via `mc alias` on the server, not in Echoport's `.env`.
+Store credentials are configured via `mc alias` on the server, not in Echoport's `.env`.
 Use the alias names of `MINIO_ALIASES` (default `minio` and `rustfs`):
 
 ```bash
@@ -430,7 +430,7 @@ in-memory SQLite). Tests marked `django_db(transaction=True)`, such as the
 | **Run stuck pending/running after a restart ("backup already in progress")** | The process polling it was killed. It is reaped as `timeout` once older than the target timeout plus `ECHOPORT_STALE_RUN_GRACE_SECONDS` (the next scheduler pass, or `manage.py run_scheduled_backups --reap-only`, does this without waiting for a due backup). Runs younger than that are left alone |
 | **Timed-out backup run shows a storage key** | Its deployment finished after the timeout and uploaded an archive; the scheduler recorded it (see "Late results of timed-out backups"). The run stays `timeout`; raise the target's `timeout_seconds` if this happens regularly |
 | **Backups fail with HTTP 401** | The FastDeploy service token expired or is a legacy token FastDeploy no longer accepts. Run `manage.py check_service_tokens` and re-issue the flagged tokens |
-| **MinIO upload failed** | Check `mc alias` configuration and bucket permissions |
+| **Object store (S3) upload failed** | Check `mc alias` configuration and bucket permissions |
 | **Restore blocked** | Restore requires valid checksum. Re-run backup if checksum missing |
 | **Scheduled backups not running** | Check cron/service logs at `/home/echoport/logs/scheduler.log` |
 | **Health reports `missing_schedule`** | A target marked `schedule_required` lost its cron schedule; restore the declared target configuration |

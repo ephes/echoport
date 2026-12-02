@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- README: artifacts go to an S3-compatible store (RustFS in the homelab since
+  MinIO's retirement in November 2026), not to MinIO; the configuration
+  section is now "Object store (S3) configuration". The `MINIO_*` setting
+  names are unchanged.
+
 - `cleanup_old_backups` logs and skips a successful run without a storage
   bucket or key (row kept, counted as skipped) instead of counting it as a
   failure, so such rows no longer make every nightly cleanup exit 1. Dry-run
