@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- granian 2.8.10, the first line with CPython 3.15 wheels: production runs
+  Python 3.15.3. granian 2.8 needs `net.ipv4.tcp_migrate_req` only with more
+  than one worker; the unit runs one.
+
 - README: artifacts go to an S3-compatible store (RustFS in the homelab since
   MinIO's retirement in November 2026), not to MinIO; the configuration
   section is now "Object store (S3) configuration". The `MINIO_*` setting
