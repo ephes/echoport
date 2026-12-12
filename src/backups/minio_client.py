@@ -335,13 +335,15 @@ def stat_object(bucket: str, key: str, *, alias: str) -> tuple[str, int | None]:
         return "unknown", None
     try:
         result = subprocess.run(
-            [_get_mc_path(), "stat", "--json", f"{alias}/{bucket}/{key}"],
+            # --no-list: the default also returns objects that merely start with
+            # the key, and reports an alias unknown to mc as a missing object.
+            [_get_mc_path(), "stat", "--no-list", "--json", f"{alias}/{bucket}/{key}"],
             capture_output=True,
             text=True,
             timeout=30,
         )
         # Accept exactly one response. mc may pretty-print it or send errors
-        # to stderr. Mixed diagnostics and multiple prefix matches are ambiguous.
+        # to stderr. Mixed diagnostics are ambiguous.
         data = json.loads(result.stdout + "\n" + result.stderr)
     except (OSError, subprocess.TimeoutExpired, ValueError, RecursionError):
         return "unknown", None
@@ -350,7 +352,9 @@ def stat_object(bucket: str, key: str, *, alias: str) -> tuple[str, int | None]:
         return "unknown", None
     if result.returncode == 1 and data.get("status") == "error":
         if _stat_reports_missing(data.get("error")):
-            return "missing", None
+            # A media key is a prefix: no object, but the backup may be there.
+            below = list_prefix(bucket, key, alias=alias)
+            return ("missing" if below == [] else "unknown"), None
 
     size = data.get("size")
     if (

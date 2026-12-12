@@ -10,6 +10,9 @@
   to compare recent successes with stored archive sizes on demand. Store
   errors stay distinct from confirmed missing objects.
 
+- The object-store integration tests use the `pgsty/minio` image. The former
+  `minio/minio` image can no longer be pulled.
+
 - Validate backup runner receipts before recording success. Invalid fields
   now fail the run without displacing an older recovery point in health or
   retention. Keep usable upload details for investigation, including late

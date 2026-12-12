@@ -460,7 +460,7 @@ docker rm -f echoport-test-pg
 
 `just test-s3-backends` (not part of `just test`, needs Docker) runs the
 object-store client (`backups.minio_client`) against pinned MinIO
-RELEASE.2025-01-20 and RustFS 1.0.3 containers with mc RELEASE.2025-08-13
+RELEASE.2026-08-04 (`pgsty/minio`) and RustFS 1.0.3 containers with mc RELEASE.2025-08-13
 (`tests_integration/test_minio_client_backends.py`): delete, idempotent delete
 of a missing object, listing and recursive prefix delete, with a retention-style
 account on an internal Docker network. `tests_integration/test_retention_per_store.py`

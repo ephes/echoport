@@ -36,6 +36,11 @@ def failure(message, code=None, *, stderr=False):
     )
 
 
+def listing(*keys, returncode=0):
+    lines = [json.dumps({"status": "success", "key": key}) for key in keys]
+    return subprocess.CompletedProcess([], returncode, "\n".join(lines), "")
+
+
 @pytest.fixture
 def mc(monkeypatch, settings):
     settings.MINIO_ALIAS = "minio"
@@ -78,7 +83,13 @@ def test_selection_and_store(backup_target, mc):
         out = check(backup_target, green=True)
         assert f"run={latest.pk} ok" in out and "ok=1" in out
         mc.assert_called_once_with(
-            ["/bin/mock-mc", "stat", "--json", f"{alias}/old/demo/run.tar"],
+            [
+                "/bin/mock-mc",
+                "stat",
+                "--no-list",
+                "--json",
+                f"{alias}/old/demo/run.tar",
+            ],
             capture_output=True,
             text=True,
             timeout=30,
@@ -92,7 +103,9 @@ def test_counts_and_continue(backup_target, mc):
     archive(backup_target, storage_key="")
     mc.side_effect = [
         failure("Object does not exist."),
+        listing(),
         failure("", "NoSuchKey", stderr=True),
+        listing(),
         failure("Bucket `old` does not exist."),
         success(size=43),
         success(),
@@ -100,7 +113,7 @@ def test_counts_and_continue(backup_target, mc):
     out = check(backup_target, 6)
     assert "ok=1 missing=2 mismatch=1 unknown=1 incomplete=1" in out
     assert "expected=42 actual=43" in out
-    assert mc.call_count == 5
+    assert mc.call_count == 7
 
 
 @pytest.mark.parametrize(
@@ -133,6 +146,23 @@ def test_ambiguous_is_never_missing(backup_target, mc, response):
     out = check(backup_target)
     assert "missing=0 mismatch=0 unknown=1" in out
     assert "private diagnostic" not in out
+
+
+@pytest.mark.parametrize(
+    "below", [listing("manifest.json"), listing(returncode=1)], ids=["folder", "error"]
+)
+def test_missing_needs_an_empty_prefix(backup_target, mc, below):
+    archive(backup_target)
+    mc.side_effect = [failure("Object does not exist"), below]
+    assert "missing=0 mismatch=0 unknown=1" in check(backup_target)
+
+
+def test_runs_sharing_an_archive_count_once(backup_target, mc):
+    archive(backup_target)
+    archive(backup_target)
+    assert "selected=2 ok=2" in check(backup_target, 2)
+    archive(backup_target, storage_bucket="new")
+    assert "selected=2 ok=2" in check(backup_target, 2, green=True)
 
 
 @pytest.mark.parametrize(
@@ -170,7 +200,7 @@ def test_alias_change_invalidates_batch(backup_target, mc):
     mc.side_effect = switch
     out = check(backup_target, 2)
     assert "missing=0 mismatch=0 unknown=2" in out
-    assert mc.call_count == 1
+    assert mc.call_count == 2  # stat and listing of the first run only
 
 
 def test_short_inventory_and_invalid_limit(backup_target, mc):

@@ -53,8 +53,8 @@ RETENTION_POLICY = {
 
 STORES = {
     "minio": (
-        "minio/minio:RELEASE.2025-01-20T14-49-07Z"
-        "@sha256:ed9be66eb5f2636c18289c34c3b725ddf57815f2777c77b5938543b78a44f144",
+        "pgsty/minio:RELEASE.2026-08-04T00-00-00Z"
+        "@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372",
         {"MINIO_ROOT_USER": ROOT_USER, "MINIO_ROOT_PASSWORD": ROOT_PASSWORD},
         ("server", "/data"),
     ),
@@ -182,7 +182,17 @@ def test_prefix_listing_and_recursive_delete(client: Store) -> None:
 def test_stat_object_distinguishes_files_absence_and_store_errors(client: Store) -> None:
     key = "inventory/run/archive.tar.gz"
     client.put(key, "data")
+    client.put(f"{key}.sha256", "checksum")
     assert minio_client.stat_object(BUCKET, key, alias="retention") == ("ok", 4)
     assert minio_client.stat_object(BUCKET, "inventory/absent", alias="retention") == ("missing", None)
     assert minio_client.stat_object("no-such-bucket", key, alias="retention") == ("unknown", None)
     assert minio_client.stat_object(BUCKET, "inventory/run", alias="retention") == ("unknown", None)
+
+
+def test_stat_object_never_reports_missing_for_an_alias_unknown_to_mc(client: Store, settings) -> None:
+    settings.MINIO_ALIASES = ["retention", "ghost"]
+    # mc resolves an unknown alias as a local path; an existing parent directory
+    # makes a plain `mc stat` answer "Object does not exist".
+    directory = docker("exec", client.client, "pwd").stdout.strip().rstrip("/") + f"/ghost/{BUCKET}/inventory"
+    docker("exec", client.client, "mkdir", "-p", directory)
+    assert minio_client.stat_object(BUCKET, "inventory/absent", alias="ghost") == ("unknown", None)

@@ -95,13 +95,13 @@ current alias only. A target edit during the check invalidates the batch.
 
 | Result per run ID | Interpretation and next step |
 |---|---|
-| `ok` | `mc stat --json` returned one matching file with an ETag and the recorded byte count. |
-| `missing` | mc explicitly reported a missing object. Confirm the alias and investigate the upload or another recovery point. |
+| `ok` | `mc stat --no-list --json` returned the file at exactly this key with an ETag and the recorded byte count. |
+| `missing` | mc explicitly reported a missing object and lists nothing below the key. Confirm the alias and investigate the upload or another recovery point. |
 | `mismatch` | Compare expected and actual bytes. Investigate before relying on this copy. |
-| `unknown` | Check alias configuration, bucket, permissions, connectivity, mc availability and target changes, then retry. Each stat times out after 30 seconds. Ambiguous replies and folders also count here. |
+| `unknown` | Check alias configuration, bucket, permissions, connectivity, mc availability and target changes, then retry. Each stat times out after 30 seconds, the listing that confirms a missing object after 120. Ambiguous replies and keys that hold a folder (media backups) also count here. |
 | `incomplete` | The run lacks usable bucket, key or size metadata. Inspect the runner logs. No stat was attempted. |
 
-Exit 0 requires N `ok` rows. Even an empty or shorter history exits 1.
+Exit 0 requires N `ok` rows with N different archives. Even an empty or shorter history exits 1.
 For media backups the key may represent a prefix. This check looks for
 a single object at that exact key and cannot establish the state of the
 manifest or files below it. A size match does not verify the checksum,

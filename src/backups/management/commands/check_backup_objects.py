@@ -89,13 +89,16 @@ class Command(BaseCommand):
             results = [("unknown", "target changed; retry")] * len(runs)
 
         counts: Counter[str] = Counter()
+        confirmed = set()  # Runs sharing an archive are one recovery point.
         for run, (status, detail) in zip(runs, results, strict=True):
             counts[status] += 1
+            if status == "ok":
+                confirmed.add((run.storage_bucket, run.storage_key))
             self.stdout.write(f"run={run.pk} {status} {detail}".rstrip())
         summary = " ".join(
             f"{key}={counts[key]}"
             for key in ("ok", "missing", "mismatch", "unknown", "incomplete")
         )
         self.stdout.write(f"selected={len(runs)} {summary}")
-        if counts["ok"] != limit:
+        if len(confirmed) != limit:
             raise CommandError("Could not confirm all requested backup objects.")
