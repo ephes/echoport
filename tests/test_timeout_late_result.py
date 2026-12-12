@@ -105,6 +105,23 @@ class TestReconcileTimedOutRuns:
         assert reconcile_timed_out_runs() == []
         assert fake_fastdeploy.polled == [7]
 
+    @pytest.mark.parametrize("extra", [{}, {"success": 1}, {"success": "true"}, {"success": None},
+                                       {"success": True, "error": "upload failed"}])
+    def test_uncertain_late_upload_is_evidence_only(self, fake_fastdeploy, target, extra):
+        run = make_timed_out_run(target)
+        payload = LATE_RESULT.copy()
+        del payload["success"]
+        fake_fastdeploy.statuses = [finished_status([result_step({**payload, **extra})])]
+        assert reconcile_timed_out_runs() == []
+        run.refresh_from_db()
+        assert run.status == BackupRunStatus.TIMEOUT
+        assert run.storage_key == LATE_RESULT["key"]
+        assert run.checksum_sha256 == LATE_RESULT["checksum_sha256"]
+        assert "Invalid ECHOPORT_RESULT" in run.error_message
+        assert "success" in run.error_message
+        assert "uploaded" not in run.error_message
+        assert "ECHOPORT_RESULT" in run.logs
+
     def test_late_missing_counts_remain_unknown(self, fake_fastdeploy, target):
         run = make_timed_out_run(target)
         payload = {"success": True, "key": "late/snapshot", "checksum_sha256": "A" * 64}

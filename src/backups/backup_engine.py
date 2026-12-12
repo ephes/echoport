@@ -478,8 +478,8 @@ def reconcile_timed_out_runs(now=None) -> list[int]:
 
     - stores its step logs (prefixed with ``[late result]``) so the run is
       not checked again, and
-    - on a successful ECHOPORT_RESULT, records storage key, size, checksum
-      and file count on the run and notes it in the error message.
+    - records usable upload evidence and notes invalid receipt fields.
+      Only an uncontradicted success with a usable key counts as an upload.
 
     The run stays TIMEOUT. Deployments that are still running, or that
     cannot be polled right now, are retried on the next call until the run
@@ -548,16 +548,19 @@ def _reconcile_timed_out_run(run: BackupRun) -> bool:
     values: dict = {"logs": logs}
 
     archived = False
-    if result and result.success is True:
+    if result and result.raw.get("success") is not False:
         evidence, errors = _upload_evidence(run.storage_bucket, result)
         values.update(evidence)
         message = run.error_message
-        if key := evidence.get("storage_key"):
+        key = evidence.get("storage_key")
+        if key and result.success is True and result.error in (None, ""):
             archived = True
             message += (
                 f" Deployment {deployment_id} finished later and uploaded "
                 f"{key}; the archive is recorded on this run."
             )
+        elif key:
+            message += f" Deployment {deployment_id} reported key {key} without confirming upload."
         if errors:
             message += " Invalid ECHOPORT_RESULT: " + "; ".join(errors)
         else:

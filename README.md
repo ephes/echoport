@@ -264,10 +264,10 @@ deployment finishes later, every normal `run_scheduled_backups` pass (not
 `--dry-run` or `--reap-only`) collects its outcome while the run is younger
 than `ECHOPORT_LATE_RESULT_WINDOW_SECONDS` (default 24 h). The run's logs get
 the deployment's step output, prefixed with `[late result]`, and the run is
-not checked again. If the deployment reported a successful upload (even if a later step failed), the
-same receipt checks apply. Usable upload fields are recorded on the run
-and its error message says so, so the archive is not left unreferenced. The
-run stays `timeout`. A deployment still running, or one FastDeploy cannot be
+not checked again. The same receipt checks apply even if a later step failed.
+An explicit failure leaves only the logs. A missing, malformed or
+contradictory success flag leaves usable fields for investigation without
+counting the upload as confirmed. The run stays `timeout`. A deployment still running, or one FastDeploy cannot be
 reached for, is retried on the next pass.
 
 ### Retention cleanup
@@ -458,7 +458,7 @@ in-memory SQLite). Tests marked `django_db(transaction=True)`, such as the
 |---------|----------|
 | **Backup stuck in PENDING** | Check FastDeploy logs, verify `FASTDEPLOY_SERVICE_TOKEN` |
 | **Run stuck pending/running after a restart ("backup already in progress")** | The process polling it was killed. It is reaped as `timeout` once older than the target timeout plus `ECHOPORT_STALE_RUN_GRACE_SECONDS` (the next scheduler pass, or `manage.py run_scheduled_backups --reap-only`, does this without waiting for a due backup). Runs younger than that are left alone |
-| **Timed-out backup run shows a storage key** | Its deployment finished after the timeout and uploaded an archive; the scheduler recorded it (see "Late results of timed-out backups"). The run stays `timeout`; raise the target's `timeout_seconds` if this happens regularly |
+| **Timed-out backup run shows a storage key** | Its deployment reported an archive after timeout. Check the error message for confirmation or invalid fields (see "Late results of timed-out backups"). The run stays `timeout`; raise the target's `timeout_seconds` if this happens regularly |
 | **Backups fail with HTTP 401** | The FastDeploy service token expired or is a legacy token FastDeploy no longer accepts. Run `manage.py check_service_tokens` and re-issue the flagged tokens |
 | **Object store (S3) upload failed** | Check `mc alias` configuration and bucket permissions |
 | **Restore blocked** | Restore requires valid checksum. Re-run backup if checksum missing |
