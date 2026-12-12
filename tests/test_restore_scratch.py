@@ -153,7 +153,7 @@ class TestScratchRestore:
         run.refresh_from_db()
         assert run.status == RestoreRunStatus.SUCCESS, run.error_message
         assert (run.destination, run.keep_scratch, run.scratch_path) == ("scratch", False, f"{SCRATCH_DIR}-{run.pk}")
-        assert run.verification == {**VERIFIED, "kept": False, "cleaned": True}
+        assert run.verification == {**VERIFIED, "kept": False, "cleaned": True, "location_checked": True}
         assert run.files_restored == 2
         service, context = fake_fastdeploy.started[0]
         assert service == "marina-staging-backup"
@@ -306,6 +306,20 @@ class TestScratchRestore:
         assert run.scratch_path == f"{SCRATCH_DIR}-{run.pk}"
         assert run.scratch_outcome.startswith("kept")
 
+    def test_failed_step_with_a_foreign_result(self, target, fake_fastdeploy):
+        step = scratch_result(scratch_path="/srv/other/.restore-scratch-20261111T120000Z-1")[0]
+        fake_fastdeploy.statuses = [finished_status([{**step, "state": "failure"}])]
+        run = start_restore(make_backup(target), destination="scratch")
+        run.refresh_from_db()
+        assert run.status == "failed" and run.verification is None
+        assert run.error_message == "Deployment failed, see the logs"
+        assert "/srv/other/" in run.logs
+
+    def test_legacy_failed_row_proves_nothing(self):
+        flags = {"kept": False, "cleaned": True}
+        assert "may remain" in RestoreRun(destination="scratch", status="failed", verification=flags).scratch_outcome
+        assert RestoreRun(destination="scratch", status="success", verification=flags).scratch_outcome == "removed"
+
     def test_an_old_runner_answering_with_a_plain_success_fails(self, target, fake_fastdeploy):
         """A runner without the action ran its backup and reported success."""
         backup = make_backup(target)
@@ -326,7 +340,7 @@ class TestScratchRestore:
         assert run.error_message == "verification failed"
         assert run.scratch_path == f"{SCRATCH_DIR}-{run.pk}"
         # The operator can see that the copy is still on the host.
-        assert run.verification == {**failed, "kept": False, "cleaned": False}
+        assert run.verification == {**failed, "kept": False, "cleaned": False, "location_checked": True}
 
     def test_live_restore_is_unchanged(self, target, fake_fastdeploy):
         backup = make_backup(target)

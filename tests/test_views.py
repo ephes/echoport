@@ -378,9 +378,10 @@ class TestRestoreDetailAndStatus:
         ("success", False, {"kept": True, "cleaned": False}, "(kept)"),
         ("success", True, None, "may remain"),
         ("success", False, {"ok": True}, "may remain"),
-        ("failed", True, {"kept": True, "cleaned": True}, "conflicting report"),
+        ("failed", True, {"kept": True, "cleaned": True, "location_checked": True}, "conflicting report"),
         ("failed", False, {"kept": False, "cleaned": False}, "may remain"),
-        ("failed", False, {"kept": True, "cleaned": False}, "kept — check"),
+        ("failed", False, {"kept": True, "cleaned": False, "location_checked": True}, "kept — check"),
+        ("failed", False, {"kept": False, "cleaned": True}, "may remain"),
         ("timeout", False, None, "may remain"),
     ])
     def test_scratch_detail(self, user_client, backup_run, status, keep, report, expected):

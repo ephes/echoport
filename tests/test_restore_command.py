@@ -58,8 +58,8 @@ class TestRestoreCommand:
         return successful_backup
 
     @pytest.mark.parametrize("keep, report, expected", [
-        (True, {"kept": False, "cleaned": True}, "(removed)"),
-        (False, {"kept": True, "cleaned": False}, "kept — check"),
+        (True, {"kept": False, "cleaned": True, "location_checked": True}, "(removed)"),
+        (False, {"kept": True, "cleaned": False, "location_checked": True}, "kept — check"),
         (False, None, "may remain"),
     ])
     def test_scratch_failure(self, scratch_backup, capsys, keep, report, expected):

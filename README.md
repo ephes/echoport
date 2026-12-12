@@ -229,7 +229,8 @@ stays in the logs only. A refusal before deployment creates no copy. A lost
 response to a start request can still mean the runner started. If the command times out or the
 outcome is unknown, check the target for a remaining copy before assuming
 cleanup. Echoport does not attempt another removal. Historical statuses are
-unchanged. Old runs without a conclusive stored pair show an unknown outcome.
+unchanged. Old runs without a conclusive stored pair, and failed runs from
+before the location check, show an unknown outcome.
 
 A scratch restore needs, checked by the command, `reserve_restore` and
 `start_restore`:

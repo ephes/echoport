@@ -470,7 +470,8 @@ def _handle_deployment_finished(
     scratch = run.destination == RestoreDestination.SCRATCH
     # A later deployment step can fail after the runner reported the copy.
     result = client.parse_echoport_result(status.steps) if status.is_successful or scratch else None
-    if scratch and result and not _scratch_location_problem(run, result.raw):
+    located = bool(scratch and result and not _scratch_location_problem(run, result.raw))
+    if result and located:
         raw = result.raw
         run.scratch_path = raw["scratch_path"][:512]
         verification = raw.get("verification")
@@ -479,6 +480,7 @@ def _handle_deployment_finished(
         for key in ("kept", "cleaned"):
             value = raw.get(key)
             run.verification[key] = value if isinstance(value, bool) else None
+        run.verification["location_checked"] = True
 
     if status.is_successful:
         problem = _scratch_result_problem(run, result.raw) if scratch and result and result.success else None
@@ -509,6 +511,13 @@ def _handle_deployment_finished(
         # Deployment failed
         failed_step = status.failed_step
         error_msg = failed_step.get("message", "Unknown error") if failed_step else "Deployment failed"
+        if scratch and error_msg and "ECHOPORT_RESULT:" in error_msg:
+            # The payload may describe another restore. It stays in the logs.
+            error_msg = (
+                (result.error if result and located else None)
+                or error_msg.split("ECHOPORT_RESULT:", 1)[0].strip()
+                or "Deployment failed, see the logs"
+            )
         run.status = RestoreRunStatus.FAILED
         run.error_message = error_msg
         logger.error(f"Restore {run.id} deployment failed: {error_msg}")
