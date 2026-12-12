@@ -5,7 +5,7 @@ Restores into a scratch destination (``--destination scratch``).
   reported the ``restore-scratch`` capability;
 - the context: action ``restore-scratch``, the live database path in its own
   variable, the live fields a runner without the action would read poisoned;
-- the result: success only with a confirmed, verified (and removed) scratch copy;
+- the result: success only with a confirmed, verified (and accounted for) scratch copy;
 - the CLI options, and capabilities stored from backup results.
 """
 
@@ -198,6 +198,7 @@ class TestScratchRestore:
         run.refresh_from_db()
         assert run.status == RestoreRunStatus.FAILED
         assert "outside the target's root" in run.error_message
+        assert "may remain" in run.scratch_outcome
 
     def test_path_driven_target_without_db_path_fails_closed(self, target, fake_fastdeploy):
         BackupTarget.objects.filter(pk=target.pk).update(db_path="")
@@ -256,6 +257,54 @@ class TestScratchRestore:
         run.refresh_from_db()
         assert run.status == RestoreRunStatus.FAILED
         assert reason in run.error_message
+
+    @pytest.mark.parametrize("keep", [True, False])
+    @pytest.mark.parametrize("flags, outcome", [
+        ({}, "unknown"),
+        ({"kept": True}, "unknown"),
+        ({"cleaned": True}, "unknown"),
+        ({"kept": False, "cleaned": False}, "unknown"),
+        ({"kept": True, "cleaned": True}, "conflicting report"),
+        ({"kept": 1, "cleaned": False}, "unknown"),
+        ({"kept": "false", "cleaned": True}, "unknown"),
+        ({"kept": False, "cleaned": 1}, "unknown"),
+    ])
+    def test_unproven_copy(self, target, fake_fastdeploy, keep, flags, outcome):
+        backup = make_backup(target)
+        def status(deployment_id):
+            run = RestoreRun.objects.latest("pk")
+            return finished_status([result_step({
+                "success": True, "destination": "scratch", "scratch_path": f"{SCRATCH_DIR}-{run.pk}",
+                "verification": {**VERIFIED, "kept": keep, "cleaned": not keep}, **flags,
+            })])
+        fake_fastdeploy.get_deployment_status = status
+        run = start_restore(backup, destination="scratch", keep_scratch=keep)
+        run.refresh_from_db()
+        assert run.status == "failed"
+        assert outcome in run.error_message
+        assert "may remain" in run.scratch_outcome
+
+    @pytest.mark.parametrize("keep", [True, False])
+    def test_opposite_result(self, target, fake_fastdeploy, keep):
+        answer_scratch(fake_fastdeploy, kept=not keep, cleaned=keep)
+        run = start_restore(make_backup(target), destination="scratch", keep_scratch=keep)
+        run.refresh_from_db()
+        assert run.status == "failed"
+        assert run.scratch_outcome.startswith("removed" if keep else "kept")
+
+    def test_later_step_failure(self, target, fake_fastdeploy):
+        def status(deployment_id):
+            run = RestoreRun.objects.latest("pk")
+            return finished_status([
+                *scratch_result(scratch_path=f"{SCRATCH_DIR}-{run.pk}", kept=True, cleaned=False),
+                {"state": "failure", "message": "later failure"},
+            ])
+        fake_fastdeploy.get_deployment_status = status
+        run = start_restore(make_backup(target), destination="scratch", keep_scratch=True)
+        run.refresh_from_db()
+        assert run.status == "failed" and run.error_message == "later failure"
+        assert run.scratch_path == f"{SCRATCH_DIR}-{run.pk}"
+        assert run.scratch_outcome.startswith("kept")
 
     def test_an_old_runner_answering_with_a_plain_success_fails(self, target, fake_fastdeploy):
         """A runner without the action ran its backup and reported success."""

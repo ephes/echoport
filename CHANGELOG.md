@@ -8,6 +8,10 @@
   receipts after timeout. See the
   [runner contract](README.md#backup-runner-result).
 
+- Scratch restores now require confirmation of the requested retention or
+  removal. The CLI and restore page show the reported outcome even on failure
+  and warn when a copy may remain. Both restore histories show Live or Scratch.
+
 - granian 2.8.10, the first line with CPython 3.15 wheels: production runs
   Python 3.15.3. granian 2.8 needs `net.ipv4.tcp_migrate_req` only with more
   than one worker; the unit runs one. Django 6.0.8 stays: it does not list Python 3.15 (Django 6.1.3 is the

@@ -35,6 +35,7 @@ from .models import (
     BackupStatus,
     BackupTarget,
     BackupTrigger,
+    RestoreDestination,
     RestoreRun,
 )
 
@@ -421,6 +422,9 @@ def restore_status(request, restore_id):
     headers = {}
     if restore_run.is_active:
         headers["HX-Trigger-After-Swap"] = "continuePolling"
+    elif restore_run.destination == RestoreDestination.SCRATCH:
+        # The result and any cleanup warning are outside the status partial.
+        headers["HX-Refresh"] = "true"
 
     response = render(
         request,

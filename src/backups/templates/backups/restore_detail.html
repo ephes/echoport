@@ -53,7 +53,7 @@
         </dl>
     </div>
 
-    {% if restore.status == 'success' %}
+    {% if restore.status == 'success' or restore.destination == 'scratch' and not restore.is_active %}
     <div class="run-result">
         <h3>Restore Result</h3>
         <dl>
@@ -66,12 +66,14 @@
             {% endif %}
 
             <dt>Destination</dt>
-            <dd>{{ restore.get_destination_display }}</dd>
+            <dd>{{ restore.destination|capfirst }}</dd>
             {% if restore.destination == 'scratch' %}
             <dt>Scratch Directory</dt>
-            <dd><code>{{ restore.scratch_path }}</code> ({% if restore.keep_scratch %}kept{% else %}removed again{% endif %})</dd>
+            <dd><code>{{ restore.scratch_path|default:"unknown" }}</code> ({{ restore.scratch_outcome }})</dd>
+            {% if restore.verification.ok != None %}
             <dt>Verification</dt>
-            <dd>database <code>{{ restore.verification.db_sha256 }}</code>, integrity {{ restore.verification.integrity }}, {{ restore.verification.tables }} tables, {{ restore.verification.entries }} entries</dd>
+            <dd>Passed: {% if restore.verification.ok is True %}yes{% else %}no{% endif %}. {% if restore.verification.db_sha256 %}database <code>{{ restore.verification.db_sha256 }}</code>, integrity {{ restore.verification.integrity }}, {{ restore.verification.tables }} tables, {{ restore.verification.entries }} entries{% endif %}</dd>
+            {% endif %}
             {% endif %}
         </dl>
     </div>

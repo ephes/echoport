@@ -529,6 +529,19 @@ class RestoreDestination(models.TextChoices):
     SCRATCH = "scratch", "Scratch (under the target root, removed again)"
 
 
+def scratch_copy_state(report: object) -> str:
+    """Only complementary JSON booleans establish the copy's fate."""
+    if isinstance(report, dict):
+        kept, cleaned = report.get("kept"), report.get("cleaned")
+        if kept is True and cleaned is False:
+            return "kept"
+        if kept is False and cleaned is True:
+            return "removed"
+        if kept is True and cleaned is True:
+            return "unknown (conflicting report)"
+    return "unknown"
+
+
 class RestoreRun(models.Model):
     """
     Individual restore execution record.
@@ -641,3 +654,12 @@ class RestoreRun(models.Model):
     def is_active(self):
         """Check if this restore run is still in progress."""
         return self.status in [RestoreRunStatus.PENDING, RestoreRunStatus.RUNNING]
+
+    @property
+    def scratch_outcome(self) -> str:
+        state = scratch_copy_state(self.verification)
+        if state.startswith("unknown"):
+            return f"{state} — a scratch copy may remain on the host"
+        if state == "kept" and self.status != RestoreRunStatus.SUCCESS:
+            return "kept — check the scratch copy on the host"
+        return state

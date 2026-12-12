@@ -48,6 +48,37 @@ def successful_backup(restore_target):
 class TestRestoreCommand:
     """Tests for manage.py restore command."""
 
+    @pytest.fixture
+    def scratch_backup(self, successful_backup):
+        target = successful_backup.target
+        target.scratch_restore_enabled = True
+        target.save()
+        successful_backup.runner_capabilities = ["restore-scratch"]
+        successful_backup.save()
+        return successful_backup
+
+    @pytest.mark.parametrize("keep, report, expected", [
+        (True, {"kept": False, "cleaned": True}, "(removed)"),
+        (False, {"kept": True, "cleaned": False}, "kept — check"),
+        (False, None, "may remain"),
+    ])
+    def test_scratch_failure(self, scratch_backup, capsys, keep, report, expected):
+        run = RestoreRun(destination="scratch", status="failed", keep_scratch=keep,
+                         scratch_path="/tmp/copy", verification=report)
+        args = ["--keep-scratch"] if keep else []
+        with patch("backups.management.commands.restore.start_restore", return_value=run):
+            with pytest.raises(CommandError, match="Restore failed"):
+                call_command("restore", "test-restore", str(scratch_backup.pk), "--destination", "scratch", *args)
+        output = capsys.readouterr().out
+        assert "Scratch dir: /tmp/copy" in output and expected in output
+
+    def test_scratch_timeout(self, scratch_backup):
+        from backups.restore_engine import RestoreTimeoutError
+
+        with patch("backups.management.commands.restore.start_restore", side_effect=RestoreTimeoutError("timeout")):
+            with pytest.raises(CommandError, match="timeout.*may remain"):
+                call_command("restore", "test-restore", str(scratch_backup.pk), "--destination", "scratch")
+
     def test_target_not_found(self, capsys):
         with pytest.raises(CommandError, match="not found"):
             call_command("restore", "nonexistent", "1")

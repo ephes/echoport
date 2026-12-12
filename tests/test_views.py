@@ -373,6 +373,25 @@ class TestTriggerRestore:
 
 @pytest.mark.django_db
 class TestRestoreDetailAndStatus:
+    @pytest.mark.parametrize("status, keep, report, expected", [
+        ("success", True, {"kept": False, "cleaned": True}, "(removed)"),
+        ("success", False, {"kept": True, "cleaned": False}, "(kept)"),
+        ("success", True, None, "may remain"),
+        ("success", False, {"ok": True}, "may remain"),
+        ("failed", True, {"kept": True, "cleaned": True}, "conflicting report"),
+        ("failed", False, {"kept": False, "cleaned": False}, "may remain"),
+        ("failed", False, {"kept": True, "cleaned": False}, "kept — check"),
+        ("timeout", False, None, "may remain"),
+    ])
+    def test_scratch_detail(self, user_client, backup_run, status, keep, report, expected):
+        run = _restore_at(backup_run, timezone.now(), status=status, destination="scratch",
+                          keep_scratch=keep, scratch_path="/tmp/copy", verification=report)
+        html = user_client.get(reverse("backups:restore_detail", args=[run.id])).content.decode()
+        assert expected in html and "/tmp/copy" in html
+        assert "removed again" not in html
+        response = user_client.get(reverse("backups:restore_status", args=[run.id]))
+        assert response["HX-Refresh"] == "true"
+
     def test_restore_detail_renders(self, user_client, backup_run):
         restore = _restore(backup_run)
 
@@ -430,6 +449,13 @@ def _successful_backup(target, key):
 
 @pytest.mark.django_db
 class TestRestoreHistory:
+    def test_destinations(self, user_client, backup_run):
+        _restore_at(backup_run, timezone.now(), destination="scratch")
+        _restore_at(backup_run, timezone.now())
+        for view, pk in [("run_detail", backup_run.pk), ("target_detail", backup_run.target_id)]:
+            html = user_client.get(reverse("backups:" + view, args=[pk])).content.decode()
+            assert "<td>Live</td>" in html and "<td>Scratch</td>" in html
+
     @pytest.fixture
     def other_target(self, db):
         return BackupTarget.objects.create(

@@ -141,16 +141,6 @@ class Command(BaseCommand):
                         f"  Duration: {duration_text}"
                     )
                 )
-                if run.destination == RestoreDestination.SCRATCH:
-                    verification = run.verification or {}
-                    state = "kept" if run.keep_scratch else "removed again"
-                    self.stdout.write(
-                        f"  Scratch dir: {run.scratch_path} ({state})\n"
-                        f"  Verification: archive sha256 {verification.get('archive_sha256')}, "
-                        f"database sha256 {verification.get('db_sha256')}, "
-                        f"integrity {verification.get('integrity')}, "
-                        f"{verification.get('tables')} tables, {verification.get('entries')} entries"
-                    )
             else:
                 self.stdout.write(
                     self.style.ERROR(
@@ -158,6 +148,18 @@ class Command(BaseCommand):
                         f"  Error: {run.error_message}"
                     )
                 )
+
+            if run.destination == RestoreDestination.SCRATCH:
+                self.stdout.write(f"  Scratch dir: {run.scratch_path or 'unknown'} ({run.scratch_outcome})")
+                if isinstance(run.verification, dict) and "ok" in run.verification:
+                    verification = run.verification
+                    self.stdout.write(
+                        f"  Verification: ok={verification['ok']}, archive sha256 {verification.get('archive_sha256')}, "
+                        f"database sha256 {verification.get('db_sha256')}, "
+                        f"integrity {verification.get('integrity')}, "
+                        f"{verification.get('tables')} tables, {verification.get('entries')} entries"
+                    )
+            if run.status != RestoreRunStatus.SUCCESS:
                 raise CommandError("Restore failed")
 
         except ConcurrentRestoreError as e:
@@ -166,7 +168,8 @@ class Command(BaseCommand):
             raise CommandError(str(e))
         except MissingChecksumError as e:
             raise CommandError(str(e))
-        except RestoreTimeoutError as e:
-            raise CommandError(str(e))
         except RestoreError as e:
-            raise CommandError(f"Restore error: {e}")
+            message = str(e) if isinstance(e, RestoreTimeoutError) else f"Restore error: {e}"
+            if destination == RestoreDestination.SCRATCH:
+                message += " — scratch status unknown, a scratch copy may remain on the host"
+            raise CommandError(message)

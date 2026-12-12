@@ -34,6 +34,7 @@ from .models import (
     RestoreRun,
     RestoreRunStatus,
     RestoreTrigger,
+    scratch_copy_state,
 )
 
 from .run_reaper import reap_stale, save_if_still_active
@@ -407,8 +408,7 @@ def _build_restore_context(backup_run: BackupRun, run: RestoreRun) -> dict:
     return context
 
 
-def _scratch_result_problem(run: RestoreRun, raw: dict) -> str | None:
-    """Why a scratch run's result does not prove a verified scratch restore."""
+def _scratch_location_problem(run: RestoreRun, raw: dict) -> str | None:
     if raw.get("destination") != RestoreDestination.SCRATCH:
         return "runner did not confirm a scratch restore (no destination 'scratch' in its result)"
     scratch_path = raw.get("scratch_path")
@@ -428,11 +428,20 @@ def _scratch_result_problem(run: RestoreRun, raw: dict) -> str | None:
     runner_owns_paths = run.target.target_mode == BackupTargetMode.SERVICE_OWNED and not run.target.db_path
     if not runner_owns_paths and root != posixpath.dirname(run.target.db_path or ""):
         return f"runner reported a scratch path outside the target's root ({scratch_path})"
+    return None
+
+
+def _scratch_result_problem(run: RestoreRun, raw: dict) -> str | None:
+    problem = _scratch_location_problem(run, raw)
+    if problem:
+        return problem
     verification = raw.get("verification")
     if not isinstance(verification, dict) or verification.get("ok") is not True:
         return "runner did not report a passed verification of the scratch copy"
-    if not run.keep_scratch and raw.get("cleaned") is not True:
-        return f"runner did not confirm that {scratch_path} was removed"
+    expected = "kept" if run.keep_scratch else "removed"
+    state = scratch_copy_state(raw)
+    if state != expected:
+        return f"runner did not confirm that {raw['scratch_path']} was {expected} (reported: {state})"
     return None
 
 
@@ -447,23 +456,23 @@ def _handle_deployment_finished(
     logs = _collect_step_logs(status.steps)
     run.logs = logs
 
-    if status.is_successful:
-        # Parse the restore result from step messages
-        result = client.parse_echoport_result(status.steps)
+    scratch = run.destination == RestoreDestination.SCRATCH
+    # A later deployment step can fail after the runner reported the copy.
+    result = client.parse_echoport_result(status.steps) if status.is_successful or scratch else None
+    if scratch and result:
+        raw = result.raw
+        verification = raw.get("verification")
+        run.verification = dict(verification) if isinstance(verification, dict) else {}
+        # Never attribute another path's cleanup to this run. Overwrite nested
+        # flags even when the authoritative top-level values are missing.
+        valid_location = _scratch_location_problem(run, raw) is None
+        if valid_location:
+            run.scratch_path = raw["scratch_path"][:512]
+        for key in ("kept", "cleaned"):
+            value = raw.get(key)
+            run.verification[key] = value if valid_location and isinstance(value, bool) else None
 
-        scratch = run.destination == RestoreDestination.SCRATCH
-        if scratch and result:
-            scratch_path = result.raw.get("scratch_path")
-            if isinstance(scratch_path, str):
-                run.scratch_path = scratch_path[:512]
-            if isinstance(result.raw.get("verification"), dict):
-                run.verification = dict(result.raw["verification"])
-            # Whether the copy (possibly sensitive) is still on the host.
-            run.verification = {
-                **(run.verification or {}),
-                "kept": result.raw.get("kept") is True,
-                "cleaned": result.raw.get("cleaned") is True,
-            }
+    if status.is_successful:
         problem = _scratch_result_problem(run, result.raw) if scratch and result and result.success else None
 
         if result and result.success and problem:

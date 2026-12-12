@@ -60,7 +60,7 @@ Backup target model note:
 ## Dashboard
 
 - **Dashboard** (`/`): one card per target with the last backup and a "Backup Now" button.
-- **Target page** (`/targets/<id>/`): configuration, the last 50 backups and the last 20 restores. Each restore row links to its restore page and to the backup it was restored from, with status, start time, duration and who triggered it.
+- **Target page** (`/targets/<id>/`): configuration, the last 50 backups and the last 20 restores. Each restore row links to its restore page and to the backup it was restored from, with destination (Live or Scratch), status, start time, duration and who triggered it.
 - **Backup run page** (`/runs/<id>/`): result, logs and the last 20 restores made from that backup. Staff users also see the "Restore Now" action for successful backups of active targets.
 - **Restore page** (`/restores/<id>/`): status (polled while running), source backup, logs and errors.
 
@@ -213,8 +213,21 @@ restore with a passed verification at `<dir>/.restore-scratch-<stamp>-<this
 restore's id>`, where `<dir>` is the directory of the target's `db_path`
 (the runner's root for the supported targets; a service-owned target with an
 empty `db_path` leaves the paths to its runner and the runner's guard key),
-and, without
-`--keep-scratch`, its removal.
+and the requested outcome. The runner must report both top-level JSON
+booleans in `ECHOPORT_RESULT`:
+
+| Request | `kept` | `cleaned` |
+|---|---|---|
+| Default scratch restore | false | true |
+| `--keep-scratch` | true | false |
+
+The opposite pair fails the restore. The command and restore page show what
+the runner reported, even if a later deployment step failed. Two true flags
+conflict. Two false flags, missing or non-boolean flags and a result for the
+wrong location leave the outcome unknown. If the command times out or the
+outcome is unknown, check the target for a remaining copy before assuming
+cleanup. Echoport does not attempt another removal. Historical statuses are
+unchanged. Old runs without a conclusive stored pair show an unknown outcome.
 
 A scratch restore needs, checked by the command, `reserve_restore` and
 `start_restore`:

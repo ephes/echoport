@@ -9,6 +9,7 @@
                 <tr>
                     <th>ID</th>
                     {% if show_backup %}<th>From Backup</th>{% endif %}
+                    <th>Destination</th>
                     <th>Status</th>
                     <th>Started</th>
                     <th>Duration</th>
@@ -20,6 +21,7 @@
                 <tr class="run-row status-{{ restore.status }}">
                     <td><a href="{% url 'backups:restore_detail' restore.id %}">#{{ restore.id }}</a></td>
                     {% if show_backup %}<td><a href="{% url 'backups:run_detail' restore.backup_run_id %}">#{{ restore.backup_run_id }}</a></td>{% endif %}
+                    <td>{{ restore.destination|capfirst }}</td>
                     <td><span class="status-badge status-{{ restore.status }}">{{ restore.get_status_display }}</span></td>
                     <td>{{ restore.started_at|date:"Y-m-d H:i" }}</td>
                     <td>{% if restore.duration_seconds is not None %}{{ restore.duration_seconds|floatformat:1 }}s{% else %}-{% endif %}</td>
