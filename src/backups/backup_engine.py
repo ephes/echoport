@@ -287,23 +287,18 @@ def _build_backup_context(target: BackupTarget, run: BackupRun) -> dict:
     }
 
 
-def _record_backup_result(run: BackupRun, result: BackupResult) -> None:
-    """Keep usable upload evidence even if another field invalidates the receipt."""
+def _upload_evidence(bucket: str, result: BackupResult) -> tuple[dict, list[str]]:
+    """Validate individual fields without deciding the run's final status."""
+    values: dict = {}
     errors = []
-    # The shared parser supplies defaults for absent fields, including success=False.
-    if result.raw.get("success") is False:
-        run.status = BackupRunStatus.FAILED
-        run.error_message = result.error or "Backup reported failure"
-        logger.error("Backup %s reported failure: %s", run.id, run.error_message)
-        return
     if result.success is not True:
         errors.append("success must be true")
 
     if result.error not in (None, ""):
         errors.append("error contradicts success")
 
-    bucket_ok = bool(run.storage_bucket.strip()) and (
-        "bucket" not in result.raw or result.bucket == run.storage_bucket
+    bucket_ok = bool(bucket.strip()) and (
+        "bucket" not in result.raw or result.bucket == bucket
     )
     if not bucket_ok:
         errors.append("bucket must match the reserved storage bucket")
@@ -316,11 +311,11 @@ def _record_backup_result(run: BackupRun, result: BackupResult) -> None:
         errors.append("key must be a non-empty, clean object key of at most 500 characters")
     elif bucket_ok:
         # A mismatched key would point at the wrong object. The logs keep the reported pair.
-        run.storage_key = key
+        values["storage_key"] = key
 
     checksum = result.checksum_sha256
     if isinstance(checksum, str) and re.fullmatch(r"[0-9a-fA-F]{64}", checksum):
-        run.checksum_sha256 = checksum.lower()
+        values["checksum_sha256"] = checksum.lower()
     else:
         errors.append("checksum_sha256 must contain 64 hexadecimal digits")
 
@@ -329,10 +324,25 @@ def _record_backup_result(run: BackupRun, result: BackupResult) -> None:
         if field in result.raw:
             value = result.raw[field]
             if type(value) is int and 0 <= value < limit:
-                setattr(run, field, value)
+                values[field] = value
             else:
                 errors.append(f"{field} must be an integer between 0 and {limit - 1}")
 
+    return values, errors
+
+
+def _record_backup_result(run: BackupRun, result: BackupResult) -> None:
+    """Keep usable upload evidence even if another field invalidates the receipt."""
+    # The shared parser supplies defaults for absent fields, including success=False.
+    if result.raw.get("success") is False:
+        run.status = BackupRunStatus.FAILED
+        run.error_message = result.error or "Backup reported failure"
+        logger.error("Backup %s reported failure: %s", run.id, run.error_message)
+        return
+
+    values, errors = _upload_evidence(run.storage_bucket, result)
+    for field, value in values.items():
+        setattr(run, field, value)
     if errors:
         run.status = BackupRunStatus.FAILED
         run.error_message = "Invalid ECHOPORT_RESULT: " + "; ".join(errors)
@@ -537,19 +547,22 @@ def _reconcile_timed_out_run(run: BackupRun) -> bool:
         logs = f"{logs}\n{step_logs}"
     values: dict = {"logs": logs}
 
-    archived = bool(result and result.success and result.key)
-    if result and archived:
-        values.update(
-            storage_key=result.key,
-            size_bytes=result.size_bytes,
-            checksum_sha256=result.checksum_sha256,
-            file_count=result.file_count,
-            runner_capabilities=result.capabilities,
-            error_message=(
-                f"{run.error_message} Deployment {deployment_id} finished later and uploaded "
-                f"{result.key}; the archive is recorded on this run."
-            ).strip(),
-        )
+    archived = False
+    if result and result.success is True:
+        evidence, errors = _upload_evidence(run.storage_bucket, result)
+        values.update(evidence)
+        message = run.error_message
+        if key := evidence.get("storage_key"):
+            archived = True
+            message += (
+                f" Deployment {deployment_id} finished later and uploaded "
+                f"{key}; the archive is recorded on this run."
+            )
+        if errors:
+            message += " Invalid ECHOPORT_RESULT: " + "; ".join(errors)
+        else:
+            values["runner_capabilities"] = result.capabilities
+        values["error_message"] = message.strip()
     stored = _store_late_outcome(run, values)
     if stored and archived:
         logger.warning(

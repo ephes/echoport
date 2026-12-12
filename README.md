@@ -193,7 +193,9 @@ Invalid receipts fail the run with the offending fields in the error. Check
 the step logs for the original upload details, especially if the reported
 bucket differs and the key cannot be attributed to the reserved bucket.
 These runs never advance health's last success or count toward the retention
-minimum. Existing records keep their status.
+minimum. Retention does not remove failed runs or their archives. Check for
+other references to the same object before manually removing an orphan.
+Existing records keep their status.
 
 ### Scratch restores
 
@@ -263,7 +265,7 @@ deployment finishes later, every normal `run_scheduled_backups` pass (not
 than `ECHOPORT_LATE_RESULT_WINDOW_SECONDS` (default 24 h). The run's logs get
 the deployment's step output, prefixed with `[late result]`, and the run is
 not checked again. If the deployment reported a successful upload (even if a later step failed), the
-archive's storage key, size, checksum and file count are recorded on the run
+same receipt checks apply. Usable upload fields are recorded on the run
 and its error message says so, so the archive is not left unreferenced. The
 run stays `timeout`. A deployment still running, or one FastDeploy cannot be
 reached for, is retried on the next pass.

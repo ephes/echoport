@@ -142,7 +142,7 @@ def get_backups_to_delete(target: BackupTarget, now=None) -> list[BackupRun]:
     Get list of backups eligible for deletion based on retention policy.
 
     Criteria:
-    - status is SUCCESS (don't delete failed backups - they're already empty in MinIO)
+    - status is SUCCESS (failed runs can retain upload evidence for manual review)
     - finished_at is older than retention_days
     - no RestoreRun references this backup (PROTECT FK would block deletion anyway)
 

@@ -57,6 +57,7 @@ def make_timed_out_run(target, deployment_id=7, age=TIMEOUT + 60, **fields):
     started = timezone.now() - timedelta(seconds=age)
     values = {
         "target": target,
+        "storage_bucket": target.storage_bucket,
         "status": BackupRunStatus.TIMEOUT,
         "fastdeploy_deployment_id": deployment_id,
         "error_message": f"Backup timed out after {TIMEOUT} seconds",
@@ -85,6 +86,33 @@ class TestReconcileTimedOutRuns:
         assert run.logs.startswith("[late result] deployment 7 finished after the run timed out")
         assert "ECHOPORT_RESULT" in run.logs
         assert fake_fastdeploy.polled == [7]
+
+    @pytest.mark.parametrize(("field", "value"), [
+        ("bucket", "wrong"), ("key", ["a"]), ("size_bytes", 2**63), ("file_count", "many"),
+    ])
+    def test_invalid_late_fields_preserve_logs(self, fake_fastdeploy, target, field, value):
+        run = make_timed_out_run(target)
+        payload = {**LATE_RESULT, field: value}
+        fake_fastdeploy.statuses = [finished_status([result_step(payload)])]
+        has_key = field not in ("bucket", "key")
+        assert reconcile_timed_out_runs() == ([run.pk] if has_key else [])
+        run.refresh_from_db()
+        assert run.status == BackupRunStatus.TIMEOUT
+        assert run.storage_key == (LATE_RESULT["key"] if has_key else "")
+        assert run.error_message.startswith("Backup timed out")
+        assert field in run.error_message
+        assert "ECHOPORT_RESULT" in run.logs
+        assert reconcile_timed_out_runs() == []
+        assert fake_fastdeploy.polled == [7]
+
+    def test_late_missing_counts_remain_unknown(self, fake_fastdeploy, target):
+        run = make_timed_out_run(target)
+        payload = {"success": True, "key": "late/snapshot", "checksum_sha256": "A" * 64}
+        fake_fastdeploy.statuses = [finished_status([result_step(payload)])]
+        assert reconcile_timed_out_runs() == [run.pk]
+        run.refresh_from_db()
+        assert run.size_bytes is None and run.file_count is None
+        assert run.checksum_sha256 == "a" * 64
 
     def test_reconciled_run_is_not_checked_again(self, fake_fastdeploy, target):
         make_timed_out_run(target)

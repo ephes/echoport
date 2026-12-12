@@ -4,7 +4,8 @@
 
 - Validate backup runner receipts before recording success. Invalid fields
   now fail the run without displacing an older recovery point in health or
-  retention. Keep usable upload details for investigation. See the
+  retention. Keep usable upload details for investigation, including late
+  receipts after timeout. See the
   [runner contract](README.md#backup-runner-result).
 
 - granian 2.8.10, the first line with CPython 3.15 wheels: production runs
