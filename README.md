@@ -265,7 +265,9 @@ deployment finishes later, every normal `run_scheduled_backups` pass (not
 than `ECHOPORT_LATE_RESULT_WINDOW_SECONDS` (default 24 h). The run's logs get
 the deployment's step output, prefixed with `[late result]`, and the run is
 not checked again. The same receipt checks apply even if a later step failed.
-An explicit failure leaves only the logs. A missing, malformed or
+For a confirmed upload (`success: true`, no error, usable key), the run
+records the key and any valid checksum, size and file count. Its error
+message confirms the upload. An explicit failure leaves only the logs. A missing, malformed or
 contradictory success flag leaves usable fields for investigation without
 counting the upload as confirmed. The run stays `timeout`. A deployment still running, or one FastDeploy cannot be
 reached for, is retried on the next pass.
