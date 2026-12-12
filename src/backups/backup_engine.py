@@ -8,6 +8,7 @@ errors when mixing async code with ORM operations.
 """
 
 import logging
+import re
 import time
 from datetime import datetime, timedelta, timezone as dt_timezone
 
@@ -16,6 +17,7 @@ from django.db import IntegrityError, OperationalError, close_old_connections, c
 from django.utils import timezone
 
 from .fastdeploy_client import (
+    BackupResult,
     DeploymentNotFoundError,
     DeploymentStartError,
     EndpointConfigError,
@@ -23,6 +25,7 @@ from .fastdeploy_client import (
     FastDeployError,
     get_fastdeploy_config,
 )
+from .minio_client import _is_clean_key
 from .models import BackupRun, BackupRunStatus, BackupTarget, BackupTrigger
 from .run_reaper import reap_stale, save_if_still_active
 
@@ -278,10 +281,70 @@ def _build_backup_context(target: BackupTarget, run: BackupRun) -> dict:
         "ECHOPORT_RUN_ID": str(run.id),
         "ECHOPORT_DB_PATH": target.db_path,
         "ECHOPORT_BACKUP_FILES": ",".join(target.backup_files) if target.backup_files else "",
-        "ECHOPORT_BUCKET": target.storage_bucket,
+        "ECHOPORT_BUCKET": run.storage_bucket,
         "ECHOPORT_KEY_PREFIX": f"{target.name}/{timestamp}",
         "ECHOPORT_TIMESTAMP": timestamp,
     }
+
+
+def _record_backup_result(run: BackupRun, result: BackupResult) -> None:
+    """Keep usable upload evidence even if another field invalidates the receipt."""
+    errors = []
+    # The shared parser supplies defaults for absent fields, including success=False.
+    if result.raw.get("success") is False:
+        run.status = BackupRunStatus.FAILED
+        run.error_message = result.error or "Backup reported failure"
+        logger.error("Backup %s reported failure: %s", run.id, run.error_message)
+        return
+    if result.success is not True:
+        errors.append("success must be true")
+
+    if result.error not in (None, ""):
+        errors.append("error contradicts success")
+
+    bucket_ok = bool(run.storage_bucket.strip()) and (
+        "bucket" not in result.raw or result.bucket == run.storage_bucket
+    )
+    if not bucket_ok:
+        errors.append("bucket must match the reserved storage bucket")
+
+    key = result.key
+    if not (
+        isinstance(key, str) and key == key.strip() and key.isprintable()
+        and len(key) <= 500 and _is_clean_key(key)
+    ):
+        errors.append("key must be a non-empty, clean object key of at most 500 characters")
+    elif bucket_ok:
+        # A mismatched key would point at the wrong object. The logs keep the reported pair.
+        run.storage_key = key
+
+    checksum = result.checksum_sha256
+    if isinstance(checksum, str) and re.fullmatch(r"[0-9a-fA-F]{64}", checksum):
+        run.checksum_sha256 = checksum.lower()
+    else:
+        errors.append("checksum_sha256 must contain 64 hexadecimal digits")
+
+    # Older runners may omit counts. A media manifest can cover zero bytes.
+    for field, limit in (("size_bytes", 2**63), ("file_count", 2**31)):
+        if field in result.raw:
+            value = result.raw[field]
+            if type(value) is int and 0 <= value < limit:
+                setattr(run, field, value)
+            else:
+                errors.append(f"{field} must be an integer between 0 and {limit - 1}")
+
+    if errors:
+        run.status = BackupRunStatus.FAILED
+        run.error_message = "Invalid ECHOPORT_RESULT: " + "; ".join(errors)
+        logger.error("Backup %s: %s", run.id, run.error_message)
+        return
+
+    run.status = BackupRunStatus.SUCCESS
+    run.runner_capabilities = result.capabilities
+    logger.info(
+        "Backup %s completed successfully: %s (%s bytes, %s files)",
+        run.id, run.storage_key, run.size_bytes, run.file_count,
+    )
 
 
 def _handle_deployment_finished(
@@ -300,21 +363,8 @@ def _handle_deployment_finished(
         # The result is embedded in a step's message field as ECHOPORT_RESULT:{json}
         result = client.parse_echoport_result(status.steps)
 
-        if result and result.success:
-            run.status = BackupRunStatus.SUCCESS
-            run.storage_key = result.key
-            run.size_bytes = result.size_bytes
-            run.checksum_sha256 = result.checksum_sha256
-            run.file_count = result.file_count
-            run.runner_capabilities = result.capabilities
-            logger.info(
-                f"Backup {run.id} completed successfully: {result.key} "
-                f"({result.size_bytes} bytes, {result.file_count} files)"
-            )
-        elif result and not result.success:
-            run.status = BackupRunStatus.FAILED
-            run.error_message = result.error or "Backup reported failure"
-            logger.error(f"Backup {run.id} reported failure: {result.error}")
+        if result:
+            _record_backup_result(run, result)
         else:
             # No ECHOPORT_RESULT found - treat as failure to avoid unknown backup state.
             run.status = BackupRunStatus.FAILED

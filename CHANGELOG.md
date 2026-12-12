@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Validate backup runner receipts before recording success. Invalid fields
+  now fail the run without displacing an older recovery point in health or
+  retention. Keep usable upload details for investigation. See the
+  [runner contract](README.md#backup-runner-result).
+
 - granian 2.8.10, the first line with CPython 3.15 wheels: production runs
   Python 3.15.3. granian 2.8 needs `net.ipv4.tcp_migrate_req` only with more
   than one worker; the unit runs one. Django 6.0.8 stays: it does not list Python 3.15 (Django 6.1.3 is the

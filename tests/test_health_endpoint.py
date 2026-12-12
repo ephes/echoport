@@ -9,7 +9,9 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
+from backups.backup_engine import start_backup
 from backups.models import BackupRun, BackupRunStatus, BackupTarget
+from tests.conftest import finished_status, result_step
 
 
 @pytest.fixture
@@ -131,6 +133,20 @@ class TestHealthEndpoint:
         """Health endpoint should be accessible without authentication."""
         response = client.get(reverse("backups:health_status"))
         assert response.status_code == 200
+
+    @pytest.mark.parametrize("bad", [
+        {"success": True},
+        {"success": True, "key": "target/key", "checksum_sha256": "c" * 64, "bucket": "wrong"},
+    ])
+    def test_bad_receipt_keeps_last_success(self, client, active_target, fake_fastdeploy, bad):
+        good = {"success": True, "key": "target/good", "checksum_sha256": "a" * 64, "size_bytes": 17}
+        fake_fastdeploy.statuses = [finished_status([result_step(data)]) for data in (good, bad)]
+        previous = start_backup(active_target)
+        start_backup(active_target)
+
+        info = client.get(reverse("backups:health_status")).json()["targets_by_name"][active_target.name]
+        assert info["last_successful_backup"] == previous.started_at.isoformat()
+        assert info["status"] == "last_failed"
 
     def test_deletion_pending_success_is_not_last_success(self, client, active_target):
         """A backup marked for deletion is no longer a usable recovery point."""

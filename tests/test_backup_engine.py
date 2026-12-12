@@ -30,6 +30,7 @@ from backups.models import (
     RestoreRun,
     RestoreRunStatus,
 )
+from backups.restore_engine import reserve_restore
 from tests.conftest import finished_status, result_step
 
 
@@ -128,6 +129,64 @@ class TestStartBackupSuccess:
         assert context["ECHOPORT_BUCKET"] == short_target.storage_bucket
         assert context["ECHOPORT_KEY_PREFIX"] == f"engine-test/{context['ECHOPORT_TIMESTAMP']}"
         assert fake_fastdeploy.exited == 1
+
+    def test_legacy_result_uses_reserved_bucket_and_can_be_restored(self, short_target, fake_fastdeploy):
+        existing = _pending_backup(short_target)
+        short_target.storage_bucket = "changed"
+        payload = {"success": True, "key": "older/archive", "checksum_sha256": "AB" * 32}
+        fake_fastdeploy.statuses = [finished_status([result_step(payload)])]
+
+        run = start_backup(short_target, existing_run=existing)
+        run.refresh_from_db()
+        assert fake_fastdeploy.started[0][1]["ECHOPORT_BUCKET"] == run.storage_bucket == "backups"
+        assert run.size_bytes is None and run.file_count is None
+        assert run.checksum_sha256 == "ab" * 32
+        assert reserve_restore(run.pk).backup_run_id == run.pk
+
+    def test_empty_media_snapshot(self, short_target, fake_fastdeploy):
+        payload = dict(BACKUP_RESULT, key="media/snapshot", size_bytes=0, file_count=0)
+        fake_fastdeploy.statuses = [finished_status([result_step(payload)])]
+        run = start_backup(short_target)
+        run.refresh_from_db()
+        assert run.status == BackupRunStatus.SUCCESS
+        assert run.size_bytes == run.file_count == 0
+
+    @pytest.mark.parametrize(("field", "value"), [
+        ("error", "upload failed"), ("success", 1), ("success", "false"), ("success", None),
+        ("key", "  "), ("key", 7), ("key", "a/../b"), ("key", "x" * 501),
+        ("key", "a\x00b"), ("key", "a\nb"),
+        ("checksum_sha256", None), ("checksum_sha256", "z" * 64), ("checksum_sha256", "a" * 63),
+        ("bucket", "another"), ("bucket", ""), ("bucket", None),
+        ("size_bytes", -1), ("size_bytes", True), ("size_bytes", 2**63), ("size_bytes", None),
+        ("file_count", -1), ("file_count", "3"), ("file_count", 1.5), ("file_count", 2**31),
+    ])
+    def test_invalid_receipt(self, short_target, fake_fastdeploy, field, value):
+        payload = {**BACKUP_RESULT, field: value, "capabilities": ["restore-scratch"]}
+        fake_fastdeploy.statuses = [finished_status([result_step(payload)])]
+        run = start_backup(short_target)
+        run.refresh_from_db()
+        assert run.status == BackupRunStatus.FAILED
+        assert field in run.error_message
+        assert run.finished_at and "ECHOPORT_RESULT" in run.logs
+        assert run.runner_capabilities == []
+        assert run.storage_bucket == "backups"
+        if field in ("key", "bucket"):
+            assert not run.storage_key
+        else:
+            assert run.storage_key == BACKUP_RESULT["key"]
+        assert run.size_bytes == (None if field == "size_bytes" else 2048)
+        assert run.file_count == (None if field == "file_count" else 3)
+        assert run.checksum_sha256 == ("" if field == "checksum_sha256" else "c" * 64)
+
+    @pytest.mark.parametrize("field", ["success", "key", "checksum_sha256"])
+    def test_missing_field(self, short_target, fake_fastdeploy, field):
+        payload = BACKUP_RESULT.copy()
+        del payload[field]
+        fake_fastdeploy.statuses = [finished_status([result_step(payload)])]
+        run = start_backup(short_target)
+        run.refresh_from_db()
+        assert run.status == BackupRunStatus.FAILED
+        assert field in run.error_message
 
     def test_continues_existing_pending_run(self, short_target, fake_fastdeploy):
         existing = _pending_backup(short_target, triggered_by="ui-user")

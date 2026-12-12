@@ -167,6 +167,34 @@ FastDeploy service `echoport-self-backup`, or by the systemd unit
 Or use Justfile shortcuts: `just backup <target>`, `just devdata`,
 `just set-storage-alias <target> <alias|paused>`
 
+### Backup runner result
+
+After upload, emit one FastDeploy step with this single-line `message` (example):
+
+```text
+ECHOPORT_RESULT:{"success":true,"bucket":"backups","key":"demo/snapshot.tar.gz","checksum_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","size_bytes":2048,"file_count":3}
+```
+
+A successful deployment also needs a valid receipt for the backup to count:
+
+- Send JSON boolean `true` for `success` with no error. On failure send
+  `false` and an `error` message.
+- Use the reserved run's `ECHOPORT_BUCKET`. Older runners can omit `bucket`.
+  If present it must match exactly.
+- Supply a printable `key` (object or media prefix, 1–500 characters, no
+  surrounding whitespace or empty, `.` or `..` path segments) and the archive
+  or manifest's `checksum_sha256` (64 hex digits, stored lowercase).
+- `size_bytes` and `file_count` are optional JSON integers in the ranges
+  0 through 2^63−1 and 0 through 2^31−1 respectively. Missing means unknown.
+  A media manifest may describe zero bytes. Optional `capabilities` lists
+  supported actions such as `restore-scratch`.
+
+Invalid receipts fail the run with the offending fields in the error. Check
+the step logs for the original upload details, especially if the reported
+bucket differs and the key cannot be attributed to the reserved bucket.
+These runs never advance health's last success or count toward the retention
+minimum. Existing records keep their status.
+
 ### Scratch restores
 
 `manage.py restore <target> <run_id> --destination scratch` tests the whole
