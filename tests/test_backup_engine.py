@@ -374,6 +374,39 @@ class TestStartBackupFailures:
 
         assert run.status == BackupRunStatus.FAILED
         assert run.error_message == "sqlite busy"
+        assert not run.storage_key
+
+    @pytest.mark.parametrize(("changes", "key", "size"), [
+        ({}, BACKUP_RESULT["key"], 2048),
+        ({"size_bytes": -1}, BACKUP_RESULT["key"], None),
+        ({"bucket": "elsewhere"}, "", 2048),
+        ({"success": False, "error": "upload failed"}, "", None),
+    ])
+    def test_failed_step_after_result(self, short_target, fake_fastdeploy, changes, key, size):
+        fake_fastdeploy.statuses = [finished_status([
+            result_step({**BACKUP_RESULT, **changes}),
+            {"name": "cleanup", "state": "failure", "message": "rm: busy"},
+        ])]
+
+        run = start_backup(short_target)
+        run.refresh_from_db()
+        assert run.status == BackupRunStatus.FAILED
+        assert run.error_message == "rm: busy"
+        assert run.storage_key == key
+        assert run.size_bytes == size
+        assert run.checksum_sha256 == ("" if changes.get("success") is False else "c" * 64)
+        assert run.file_count == (None if changes.get("success") is False else 3)
+        assert "ECHOPORT_RESULT" in run.logs
+
+    def test_unparseable_result_preserves_step_error(self, short_target, fake_fastdeploy):
+        fake_fastdeploy.parse_echoport_result = MagicMock(side_effect=RecursionError)
+        fake_fastdeploy.statuses = [finished_status([
+            {"name": "cleanup", "state": "failure", "message": "rm: busy"},
+        ])]
+        run = start_backup(short_target)
+        assert run.status == BackupRunStatus.FAILED
+        assert run.error_message == "rm: busy"
+        assert not run.storage_key
 
 
 def _status_seen_by_another_connection(backup_run):

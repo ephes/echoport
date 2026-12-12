@@ -369,10 +369,7 @@ def _handle_deployment_finished(
     run.logs = logs
 
     if status.is_successful:
-        # Parse the backup result from step messages (not raw logs)
-        # The result is embedded in a step's message field as ECHOPORT_RESULT:{json}
         result = client.parse_echoport_result(status.steps)
-
         if result:
             _record_backup_result(run, result)
         else:
@@ -383,7 +380,17 @@ def _handle_deployment_finished(
                 f"Backup {run.id} deployment succeeded but no ECHOPORT_RESULT found - marking as failed"
             )
     else:
-        # Deployment failed
+        # An upload may have finished before a later step failed. Even a
+        # receipt exceeding JSON integer or nesting limits must leave the step error intact.
+        try:
+            result = client.parse_echoport_result(status.steps)
+        except (ValueError, RecursionError):
+            logger.warning("Cannot decode backup result for run %s", run.id)
+            result = None
+        if result and result.raw.get("success") is not False:
+            evidence, _ = _upload_evidence(run.storage_bucket, result)
+            for field, value in evidence.items():
+                setattr(run, field, value)
         failed_step = status.failed_step
         error_msg = failed_step.get("message", "Unknown error") if failed_step else "Deployment failed"
         run.status = BackupRunStatus.FAILED

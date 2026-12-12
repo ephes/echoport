@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep reported archive details when a deployment step fails after upload.
+  The run page now shows the location on failed and timed-out runs without
+  enabling restore.
+
 - Validate backup runner receipts before recording success. Invalid fields
   now fail the run without displacing an older recovery point in health or
   retention. Keep usable upload details for investigation, including late

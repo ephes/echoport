@@ -329,6 +329,28 @@ class TestTriggerRestore:
         assertNotContains(response, reverse("backups:trigger_restore", args=[backup_run.id]))
         assertContains(response, f"is not active (status: {status})")
 
+    @pytest.mark.parametrize("status", [BackupRunStatus.FAILED, BackupRunStatus.TIMEOUT])
+    @pytest.mark.parametrize("has_key", [True, False])
+    def test_unsuccessful_run_archive_details(self, staff_client, backup_run, status, has_key):
+        backup_run.status = status
+        backup_run.error_message = "Original error"
+        backup_run.size_bytes = 42
+        if not has_key:
+            backup_run.storage_key = ""
+        backup_run.save()
+
+        response = staff_client.get(reverse("backups:run_detail", args=[backup_run.id]))
+        assertContains(response, "Original error")
+        assertNotContains(response, "Restore Now")
+        assertNotContains(response, "Backup Result")
+        if has_key:
+            assertContains(response, f"backups/{backup_run.storage_key}")
+            assertContains(response, "42 bytes")
+            assertContains(response, CHECKSUM)
+        else:
+            assertNotContains(response, "Storage Location")
+            assertNotContains(response, CHECKSUM)
+
     def test_run_detail_offers_restore_for_active_target(self, staff_client, backup_run):
         response = staff_client.get(reverse("backups:run_detail", args=[backup_run.id]))
 

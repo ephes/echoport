@@ -46,9 +46,14 @@
         </dl>
     </div>
 
-    {% if run.status == 'success' %}
+    {% if run.status == 'success' or run.storage_key and run.status == 'failed' or run.storage_key and run.status == 'timeout' %}
     <div class="run-result">
+        {% if run.status == 'success' %}
         <h3>Backup Result</h3>
+        {% else %}
+        <h3>Reported archive details</h3>
+        <p>Check the error and logs before relying on this location. This run cannot be restored.</p>
+        {% endif %}
         <dl>
             <dt>Storage Location</dt>
             <dd><code>{{ run.storage_bucket }}/{{ run.storage_key }}</code></dd>

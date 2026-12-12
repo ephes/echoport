@@ -190,6 +190,13 @@ A successful deployment also needs a valid receipt for the backup to count:
   A media manifest may describe zero bytes. Optional `capabilities` lists
   supported actions such as `restore-scratch`.
 
+If a later deployment step fails after upload, the run stays failed and
+keeps the step error. On the run page, **Reported archive details** shows
+the reserved bucket and usable key with any valid size, file count and
+checksum for failed or timed-out runs. An explicit `success: false` leaves
+no archive details. For ambiguous receipts, check the logs before assuming
+the object exists. Neither status allows restore.
+
 Invalid receipts fail the run with the offending fields in the error. Check
 the step logs for the original upload details, especially if the reported
 bucket differs and the key cannot be attributed to the reserved bucket.

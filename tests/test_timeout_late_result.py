@@ -183,6 +183,10 @@ class TestReconcileTimedOutRuns:
         assert reconcile_timed_out_runs() == [run.pk]
         run.refresh_from_db()
         assert run.storage_key == LATE_RESULT["key"]
+        assert run.status == BackupRunStatus.TIMEOUT
+        assert run.error_message.startswith(f"Backup timed out after {TIMEOUT} seconds")
+        assert run.size_bytes == LATE_RESULT["size_bytes"]
+        assert run.checksum_sha256 == LATE_RESULT["checksum_sha256"]
         assert "rm: busy" in run.logs
 
     def test_reported_failure_is_not_recorded_as_archive(self, fake_fastdeploy, target):
