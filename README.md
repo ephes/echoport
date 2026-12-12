@@ -140,6 +140,7 @@ chmod 600 .env  # Restrict .env permissions
 | `backup <target>` | Run manual backup for a target |
 | `restore <target> <run_id> [--destination live\|scratch] [--keep-scratch]` | Run a restore synchronously; `scratch` restores next to the live data instead (see [Scratch restores](#scratch-restores)) |
 | `run_scheduled_backups` | Reap stale runs, record late archives of timed-out backups, then check and run due scheduled backups (cron); `--reap-only` only reaps |
+| `check_backup_objects <target> [--limit N]` | [Check recent archives](docs/adding-backup-targets.md#checking-recent-archives) against the target’s store, read-only (default 3) |
 | `cleanup_old_backups` | Delete backups older than retention_days (see Retention cleanup) |
 | `set_storage_alias <target> <alias\|paused>` | Set the object store retention deletes a target's archives from, or pause its retention (see [One store per target](#one-store-per-target)) |
 | `check_service_tokens` | Report FastDeploy service tokens that are legacy, expiring, expired or unusable; exits 1 if any need attention (`--warn-days`, default 21) |
@@ -325,7 +326,7 @@ rows regardless of age or the floor (use `--target NAME` for an inactive target)
 A crash before storage access or after object deletion has the same retry path;
 already missing objects count as deleted. Never clear intent to retry a restore.
 Unexpected restore references or coordinate drift require manual reconciliation;
-PROTECT remains enforced. Existing missing artifacts are not detected or repaired.
+PROTECT remains enforced. Cleanup does not audit or repair retained artifacts. Use `check_backup_objects` for a manual inventory.
 
 A successful run without a storage bucket or key (such as three homepage-media
 runs from February 2026) has nothing cleanup could delete. Cleanup logs

@@ -6,6 +6,10 @@
   The run page now shows the location on failed and timed-out runs without
   enabling restore.
 
+- Add [`check_backup_objects`](docs/adding-backup-targets.md#checking-recent-archives)
+  to compare recent successes with stored archive sizes on demand. Store
+  errors stay distinct from confirmed missing objects.
+
 - Validate backup runner receipts before recording success. Invalid fields
   now fail the run without displacing an older recovery point in health or
   retention. Keep usable upload details for investigation, including late

@@ -327,3 +327,57 @@ def object_exists(bucket: str, key: str, *, alias: str) -> bool:
     except Exception as e:
         logger.error(f"Error checking object in MinIO: {object_path} - {e}")
         return False
+
+
+def stat_object(bucket: str, key: str, *, alias: str) -> tuple[str, int | None]:
+    """Return file status and size. Unlike object_exists, preserve uncertainty."""
+    if not _allowed_alias(alias):
+        return "unknown", None
+    try:
+        result = subprocess.run(
+            [_get_mc_path(), "stat", "--json", f"{alias}/{bucket}/{key}"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        # Accept exactly one response. mc may pretty-print it or send errors
+        # to stderr. Mixed diagnostics and multiple prefix matches are ambiguous.
+        data = json.loads(result.stdout + "\n" + result.stderr)
+    except (OSError, subprocess.TimeoutExpired, ValueError, RecursionError):
+        return "unknown", None
+
+    if not isinstance(data, dict):
+        return "unknown", None
+    if result.returncode == 1 and data.get("status") == "error":
+        if _stat_reports_missing(data.get("error")):
+            return "missing", None
+
+    size = data.get("size")
+    if (
+        result.returncode == 0
+        and data.get("status") == "success"
+        and data.get("type") == "file"
+        and data.get("name") == key.rsplit("/", 1)[-1]
+        # mc may interpret an unknown alias as a local path.
+        and isinstance(data.get("etag"), str)
+        and data["etag"].strip()
+        and not data.get("deleteMarker")
+        and type(size) is int
+        and size >= 0
+    ):
+        return "ok", size
+    return "unknown", None
+
+
+def _stat_reports_missing(error: object) -> bool:
+    if not isinstance(error, dict):
+        return False
+    cause = error.get("cause", {})
+    if not isinstance(cause, dict):
+        return False
+    details = cause.get("error", {})
+    if not isinstance(details, dict):
+        return False
+    if "Code" in details:
+        return details["Code"] == "NoSuchKey"
+    return _is_object_not_found_message(cause.get("message", error.get("message")))

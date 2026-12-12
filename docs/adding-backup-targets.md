@@ -79,6 +79,34 @@ Read this before entering values to avoid validation errors.
 | Created at | Timestamp | Read-only | Auto | Audit field | (auto) |
 | Updated at | Timestamp | Read-only | Auto | Audit field | (auto) |
 
+## Checking recent archives
+
+From `src/django`, as the user with the configured mc aliases, run
+`uv run python manage.py check_backup_objects nyxmon --limit 3`.
+This manual check reads the latest N completed successes (default 3,
+newest finish time then highest ID, excluding pending deletions). It does
+not change rows, retention, schedules or the health endpoint. Run it outside
+cleanup and store moves for a stable view.
+
+Check the header first. A paused schedule or disabled target still permits
+inspection. An empty storage alias means the store is paused and stops the
+check with exit 1. Each run uses its recorded bucket and key on the target's
+current alias only. A target edit during the check invalidates the batch.
+
+| Result per run ID | Interpretation and next step |
+|---|---|
+| `ok` | `mc stat --json` returned one matching file with an ETag and the recorded byte count. |
+| `missing` | mc explicitly reported a missing object. Confirm the alias and investigate the upload or another recovery point. |
+| `mismatch` | Compare expected and actual bytes. Investigate before relying on this copy. |
+| `unknown` | Check alias configuration, bucket, permissions, connectivity, mc availability and target changes, then retry. Each stat times out after 30 seconds. Ambiguous replies and folders also count here. |
+| `incomplete` | The run lacks usable bucket, key or size metadata. Inspect the runner logs. No stat was attempted. |
+
+Exit 0 requires N `ok` rows. Even an empty or shorter history exits 1.
+For media backups the key may represent a prefix. This check looks for
+a single object at that exact key and cannot establish the state of the
+manifest or files below it. A size match does not verify the checksum,
+contents or restorability. Use a scratch restore where supported to test recovery.
+
 ## Health Response Contract
 
 For each active target, plus each paused target with
