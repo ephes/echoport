@@ -258,6 +258,7 @@ class RestoreRunAdmin(admin.ModelAdmin):
     list_filter = ["status", "trigger", "target"]
     search_fields = ["target__name"]
     date_hierarchy = "started_at"
+    exclude = ["destination"]
     readonly_fields = [
         "backup_run", "target", "status", "trigger", "triggered_by", "restore_destination",
         "keep_scratch", "scratch_path", "verification",

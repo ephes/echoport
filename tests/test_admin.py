@@ -317,14 +317,20 @@ class TestBackupRunAdmin:
 class TestRestoreRunAdmin:
     """Tests for RestoreRunAdmin (read-only)."""
 
-    def test_scratch_destination(self, admin_site):
-        from backups.admin import RestoreRunAdmin
-        from backups.models import RestoreRun
+    def test_scratch_destination(self, client, admin_user):
+        from django.urls import reverse
+        from backups.models import BackupRun, RestoreRun
 
-        admin = RestoreRunAdmin(RestoreRun, admin_site)
-        run = RestoreRun(destination="scratch", status="success", verification={"kept": True, "cleaned": False})
-        assert "destination" not in admin.readonly_fields
-        assert admin.restore_destination(run) == "Scratch (kept)"
+        target = BackupTarget.objects.create(name="test", fastdeploy_service="test", service_name="test.service", db_path="/home/test/db")
+        backup = BackupRun.objects.create(target=target, status="success")
+        run = RestoreRun.objects.create(
+            target=target, backup_run=backup, destination="scratch", status="success",
+            verification={"kept": True, "cleaned": False},
+        )
+        client.force_login(admin_user)
+        html = client.get(reverse("admin:backups_restorerun_change", args=[run.pk])).content.decode()
+        assert "Scratch (kept)" in html
+        assert "removed again" not in html
 
     def test_all_permissions_blocked(self, admin_site, admin_user):
         """All modification permissions should be blocked."""
