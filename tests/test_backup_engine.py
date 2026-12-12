@@ -153,7 +153,7 @@ class TestStartBackupSuccess:
 
     @pytest.mark.parametrize(("field", "value"), [
         ("error", "upload failed"), ("success", 1), ("success", "false"), ("success", None),
-        ("key", "  "), ("key", 7), ("key", "a/../b"), ("key", "x" * 501),
+        ("key", "  "), ("key", 7), ("key", "a/../b"), ("key", "x" * 501), ("key", "€" * 350),
         ("key", "a\x00b"), ("key", "a\nb"),
         ("checksum_sha256", None), ("checksum_sha256", "z" * 64), ("checksum_sha256", "a" * 63),
         ("bucket", "another"), ("bucket", ""), ("bucket", None),

@@ -181,7 +181,8 @@ A successful deployment also needs a valid receipt for the backup to count:
   `false` and an `error` message.
 - Use the reserved run's `ECHOPORT_BUCKET`. Older runners can omit `bucket`.
   If present it must match exactly.
-- Supply a printable `key` (object or media prefix, 1–500 characters, no
+- Supply a printable `key` (object or media prefix, 1–500 characters and at
+  most 1024 UTF-8 bytes, no
   surrounding whitespace or empty, `.` or `..` path segments) and the archive
   or manifest's `checksum_sha256` (64 hex digits, stored lowercase).
 - `size_bytes` and `file_count` are optional JSON integers in the ranges

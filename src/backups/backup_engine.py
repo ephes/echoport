@@ -306,9 +306,9 @@ def _upload_evidence(bucket: str, result: BackupResult) -> tuple[dict, list[str]
     key = result.key
     if not (
         isinstance(key, str) and key == key.strip() and key.isprintable()
-        and len(key) <= 500 and _is_clean_key(key)
+        and len(key) <= 500 and len(key.encode()) <= 1024 and _is_clean_key(key)
     ):
-        errors.append("key must be a non-empty, clean object key of at most 500 characters")
+        errors.append("key must be a non-empty, clean object key of at most 500 characters and 1024 bytes")
     elif bucket_ok:
         # A mismatched key would point at the wrong object. The logs keep the reported pair.
         values["storage_key"] = key
