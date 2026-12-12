@@ -177,3 +177,12 @@ def test_prefix_listing_and_recursive_delete(client: Store) -> None:
     assert minio_client.list_prefix(BUCKET, "homepage-media/2026-11-01T02-00-00", alias="retention") == []
     # The neighbouring run is untouched.
     assert client.exists("homepage-media/2026-11-02T02-00-00/manifest.json")
+
+
+def test_stat_object_distinguishes_files_absence_and_store_errors(client: Store) -> None:
+    key = "inventory/run/archive.tar.gz"
+    client.put(key, "data")
+    assert minio_client.stat_object(BUCKET, key, alias="retention") == ("ok", 4)
+    assert minio_client.stat_object(BUCKET, "inventory/absent", alias="retention") == ("missing", None)
+    assert minio_client.stat_object("no-such-bucket", key, alias="retention") == ("unknown", None)
+    assert minio_client.stat_object(BUCKET, "inventory/run", alias="retention") == ("unknown", None)
