@@ -317,6 +317,15 @@ class TestBackupRunAdmin:
 class TestRestoreRunAdmin:
     """Tests for RestoreRunAdmin (read-only)."""
 
+    def test_scratch_destination(self, admin_site):
+        from backups.admin import RestoreRunAdmin
+        from backups.models import RestoreRun
+
+        admin = RestoreRunAdmin(RestoreRun, admin_site)
+        run = RestoreRun(destination="scratch", status="success", verification={"kept": True, "cleaned": False})
+        assert "destination" not in admin.readonly_fields
+        assert admin.restore_destination(run) == "Scratch (kept)"
+
     def test_all_permissions_blocked(self, admin_site, admin_user):
         """All modification permissions should be blocked."""
         from django.test import RequestFactory

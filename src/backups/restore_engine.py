@@ -73,7 +73,7 @@ logger = logging.getLogger(__name__)
 class RestoreError(Exception):
     """Base exception for restore errors."""
 
-    pass
+    deployment_requested = True
 
 
 class ConcurrentRestoreError(RestoreError):
@@ -264,20 +264,26 @@ def start_restore(
         backup_run = run.backup_run
         target = backup_run.target
     except RestoreError as error:
+        error.deployment_requested = False
         if existing_run:
             # Only a reservation that is still PENDING failed here; a duplicate
             # continuation must not fail a restore another worker is running.
             existing_run.status = RestoreRunStatus.FAILED
             existing_run.error_message = str(error)
             existing_run.finished_at = timezone.now()
+            fields = ["status", "error_message", "finished_at"]
+            if existing_run.destination == RestoreDestination.SCRATCH:
+                existing_run.verification = {"deployment_requested": False}
+                fields.append("verification")
             save_if_still_active(
                 existing_run,
                 (RestoreRunStatus.PENDING,),
-                ["status", "error_message", "finished_at"],
+                fields,
                 insert_if_missing=False,
             )
         raise
 
+    deployment_requested = False
     try:
         # Build context for FastDeploy
         context = _build_restore_context(backup_run, run)
@@ -308,6 +314,7 @@ def start_restore(
                 )
 
             try:
+                deployment_requested = True
                 deployment_id = client.start_deployment(
                     target.fastdeploy_service,
                     context,
@@ -357,16 +364,20 @@ def start_restore(
                 f"Restore timed out after {timeout} seconds"
             )
 
-    except (RestoreError, RestoreTimeoutError):
+    except RestoreError as error:
+        error.deployment_requested = deployment_requested
         raise
-    except EndpointConfigError as e:
-        logger.error(f"FastDeploy configuration error: {e}")
-        _mark_run_failed(run, str(e))
-        raise RestoreError(f"FastDeploy configuration error: {e}") from e
     except Exception as e:
-        logger.exception(f"Unexpected error during restore: {e}")
-        _mark_run_failed(run, str(e))
-        raise RestoreError(f"Unexpected error: {e}") from e
+        if isinstance(e, EndpointConfigError):
+            logger.error(f"FastDeploy configuration error: {e}")
+            error_message = f"FastDeploy configuration error: {e}"
+        else:
+            logger.exception(f"Unexpected error during restore: {e}")
+            error_message = f"Unexpected error: {e}"
+        _mark_run_failed(run, str(e), deployment_requested=deployment_requested)
+        failure = RestoreError(error_message)
+        failure.deployment_requested = deployment_requested
+        raise failure from e
     finally:
         # Clean up DB connections when done
         close_old_connections()
@@ -459,18 +470,15 @@ def _handle_deployment_finished(
     scratch = run.destination == RestoreDestination.SCRATCH
     # A later deployment step can fail after the runner reported the copy.
     result = client.parse_echoport_result(status.steps) if status.is_successful or scratch else None
-    if scratch and result:
+    if scratch and result and not _scratch_location_problem(run, result.raw):
         raw = result.raw
+        run.scratch_path = raw["scratch_path"][:512]
         verification = raw.get("verification")
         run.verification = dict(verification) if isinstance(verification, dict) else {}
-        # Never attribute another path's cleanup to this run. Overwrite nested
-        # flags even when the authoritative top-level values are missing.
-        valid_location = _scratch_location_problem(run, raw) is None
-        if valid_location:
-            run.scratch_path = raw["scratch_path"][:512]
+        # Only the top-level flags describe retention.
         for key in ("kept", "cleaned"):
             value = raw.get(key)
-            run.verification[key] = value if valid_location and isinstance(value, bool) else None
+            run.verification[key] = value if isinstance(value, bool) else None
 
     if status.is_successful:
         problem = _scratch_result_problem(run, result.raw) if scratch and result and result.success else None
@@ -542,12 +550,16 @@ def _collect_step_logs(steps: list[dict]) -> str:
     return "\n".join(log_parts)
 
 
-def _mark_run_failed(run: RestoreRun, error_message: str) -> None:
+def _mark_run_failed(run: RestoreRun, error_message: str, *, deployment_requested: bool = True) -> None:
     """Mark a restore run as failed."""
     run.status = RestoreRunStatus.FAILED
     run.error_message = error_message
     run.finished_at = timezone.now()
-    save_if_still_active(run, ACTIVE_RESTORE_STATUSES, ["status", "error_message", "finished_at"])
+    fields = ["status", "error_message", "finished_at"]
+    if not deployment_requested and run.destination == RestoreDestination.SCRATCH:
+        run.verification = {"deployment_requested": False}
+        fields.append("verification")
+    save_if_still_active(run, ACTIVE_RESTORE_STATUSES, fields)
 
 
 def _mark_run_timeout(run: RestoreRun) -> None:

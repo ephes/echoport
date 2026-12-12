@@ -66,7 +66,7 @@
             {% endif %}
 
             <dt>Destination</dt>
-            <dd>{{ restore.destination|capfirst }}</dd>
+            <dd>{% if restore.destination == 'scratch' %}Scratch{% else %}{{ restore.get_destination_display }}{% endif %}</dd>
             {% if restore.destination == 'scratch' %}
             <dt>Scratch Directory</dt>
             <dd><code>{{ restore.scratch_path|default:"unknown" }}</code> ({{ restore.scratch_outcome }})</dd>

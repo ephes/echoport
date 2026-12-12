@@ -376,6 +376,34 @@ class TestCommand:
         out = capsys.readouterr().out
         assert f"Scratch dir: {SCRATCH_DIR}-9" in out and "integrity ok" in out
 
+    @pytest.mark.parametrize("overrides", [{"destination": "live"}, {"scratch_path": f"{SCRATCH_DIR}-999999"}])
+    def test_foreign_verification_is_not_displayed(self, target, fake_fastdeploy, capsys, overrides):
+        backup = make_backup(target)
+        answer_scratch(fake_fastdeploy, **overrides)
+        with pytest.raises(CommandError, match="Restore failed"):
+            call_command("restore", target.name, str(backup.pk), "--destination", "scratch")
+        run = RestoreRun.objects.get()
+        assert run.verification is None and not run.scratch_path
+        output = capsys.readouterr().out
+        assert "may remain" in output and "Verification:" not in output
+
+    def test_config_error_before_launch(self, target, fake_fastdeploy):
+        backup = make_backup(target)
+        BackupTarget.objects.filter(pk=target.pk).update(fastdeploy_endpoint_key="gone")
+        with pytest.raises(CommandError, match="configuration error.*no scratch copy created"):
+            call_command("restore", target.name, str(backup.pk), "--destination", "scratch")
+        assert not fake_fastdeploy.started
+        assert "no scratch copy created" in RestoreRun.objects.get().scratch_outcome
+
+    def test_ambiguous_start_failure(self, target, fake_fastdeploy):
+        from backups.fastdeploy_client import DeploymentStartError
+
+        backup = make_backup(target)
+        fake_fastdeploy.start_error = DeploymentStartError("lost response")
+        with pytest.raises(CommandError, match="lost response.*may remain"):
+            call_command("restore", target.name, str(backup.pk), "--destination", "scratch")
+        assert "may remain" in RestoreRun.objects.get().scratch_outcome
+
     def test_keep_scratch_needs_scratch(self, target):
         backup = make_backup(target)
         with pytest.raises(CommandError, match="--keep-scratch needs --destination scratch"):

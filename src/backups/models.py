@@ -657,6 +657,8 @@ class RestoreRun(models.Model):
 
     @property
     def scratch_outcome(self) -> str:
+        if self.verification == {"deployment_requested": False}:
+            return "deployment not requested, no scratch copy created"
         state = scratch_copy_state(self.verification)
         if state.startswith("unknown"):
             return f"{state} — a scratch copy may remain on the host"

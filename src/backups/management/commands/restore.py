@@ -171,5 +171,8 @@ class Command(BaseCommand):
         except RestoreError as e:
             message = str(e) if isinstance(e, RestoreTimeoutError) else f"Restore error: {e}"
             if destination == RestoreDestination.SCRATCH:
-                message += " — scratch status unknown, a scratch copy may remain on the host"
+                if e.deployment_requested:
+                    message += " — scratch status unknown, a scratch copy may remain on the host"
+                else:
+                    message += " — deployment not requested, no scratch copy created"
             raise CommandError(message)

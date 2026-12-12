@@ -224,7 +224,9 @@ booleans in `ECHOPORT_RESULT`:
 The opposite pair fails the restore. The command and restore page show what
 the runner reported, even if a later deployment step failed. Two true flags
 conflict. Two false flags, missing or non-boolean flags and a result for the
-wrong location leave the outcome unknown. If the command times out or the
+wrong location leave the outcome unknown. A foreign result's verification
+stays in the logs only. A refusal before deployment creates no copy. A lost
+response to a start request can still mean the runner started. If the command times out or the
 outcome is unknown, check the target for a remaining copy before assuming
 cleanup. Echoport does not attempt another removal. Historical statuses are
 unchanged. Old runs without a conclusive stored pair show an unknown outcome.

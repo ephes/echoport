@@ -259,11 +259,17 @@ class RestoreRunAdmin(admin.ModelAdmin):
     search_fields = ["target__name"]
     date_hierarchy = "started_at"
     readonly_fields = [
-        "backup_run", "target", "status", "trigger", "triggered_by", "destination",
+        "backup_run", "target", "status", "trigger", "triggered_by", "restore_destination",
         "keep_scratch", "scratch_path", "verification",
         "fastdeploy_deployment_id", "files_restored",
         "error_message", "logs", "started_at", "finished_at",
     ]
+
+    @admin.display(description="Destination")
+    def restore_destination(self, obj: RestoreRun) -> str:
+        if obj.destination == "scratch":
+            return "Scratch" if obj.is_active else f"Scratch ({obj.scratch_outcome})"
+        return obj.get_destination_display()
 
     def has_add_permission(self, request):
         return False
