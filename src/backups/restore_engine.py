@@ -513,11 +513,9 @@ def _handle_deployment_finished(
         error_msg = failed_step.get("message", "Unknown error") if failed_step else "Deployment failed"
         if scratch and error_msg and "ECHOPORT_RESULT:" in error_msg:
             # The payload may describe another restore. It stays in the logs.
-            error_msg = (
-                (result.error if result and located else None)
-                or error_msg.split("ECHOPORT_RESULT:", 1)[0].strip()
-                or "Deployment failed, see the logs"
-            )
+            reported = str(result.error or "") if result and located else ""
+            texts = (text.split("ECHOPORT_RESULT:", 1)[0].strip() for text in (reported, error_msg))
+            error_msg = next(filter(None, texts), "Deployment failed, see the logs")
         run.status = RestoreRunStatus.FAILED
         run.error_message = error_msg
         logger.error(f"Restore {run.id} deployment failed: {error_msg}")

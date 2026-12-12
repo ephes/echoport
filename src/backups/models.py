@@ -661,7 +661,8 @@ class RestoreRun(models.Model):
             return "deployment not requested, no scratch copy created"
         state = scratch_copy_state(self.verification)
         # Older failed runs stored flags before the reported location was checked.
-        if self.status != RestoreRunStatus.SUCCESS and not (self.verification or {}).get("location_checked"):
+        checked = isinstance(self.verification, dict) and self.verification.get("location_checked")
+        if self.status != RestoreRunStatus.SUCCESS and not checked:
             state = "unknown"
         if state.startswith("unknown"):
             return f"{state} — a scratch copy may remain on the host"

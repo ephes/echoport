@@ -315,7 +315,22 @@ class TestScratchRestore:
         assert run.error_message == "Deployment failed, see the logs"
         assert "/srv/other/" in run.logs
 
+    @pytest.mark.parametrize("error, expected", [
+        ("verification failed", "verification failed"),
+        ('tool said ECHOPORT_RESULT:{"x": 1}', "tool said"),
+        (None, "Deployment failed, see the logs"),
+    ])
+    def test_failed_step_with_its_own_result(self, target, fake_fastdeploy, error, expected):
+        def status(deployment_id):
+            run = RestoreRun.objects.latest("pk")
+            step = scratch_result(scratch_path=f"{SCRATCH_DIR}-{run.pk}", success=False, error=error)[0]
+            return finished_status([{**step, "state": "failure"}])
+        fake_fastdeploy.get_deployment_status = status
+        run = start_restore(make_backup(target), destination="scratch")
+        assert (run.status, run.error_message) == ("failed", expected)
+
     def test_legacy_failed_row_proves_nothing(self):
+        assert "may remain" in RestoreRun(destination="scratch", status="failed", verification=["x"]).scratch_outcome
         flags = {"kept": False, "cleaned": True}
         assert "may remain" in RestoreRun(destination="scratch", status="failed", verification=flags).scratch_outcome
         assert RestoreRun(destination="scratch", status="success", verification=flags).scratch_outcome == "removed"
