@@ -4,7 +4,7 @@ Django-based backup orchestration service that triggers backups/restores via Fas
 
 ## Rules for all agents
 
-- **Never commit files in `specs/`** — specs are local-only design documents, not version controlled (`specs/` is in `.gitignore`).
+- **Never commit new files in `specs/`** — specs are local-only design documents (`specs/` is in `.gitignore`). Only the two early specs `specs/2026-01-27_initial_prd.md` (linked from `README.md`) and `specs/2026-02-03_polish.md` were committed before that rule and stay tracked.
 - Follow existing code patterns (centralized validation, model clean() + admin form validation).
 - Run `.venv/bin/pytest` (or `just test`) to verify changes before committing.
 - manage.py is at `src/django/manage.py`, use `.venv/bin/python` to run it (the `justfile` recipes `cd src/django && uv run python manage.py ...`).
