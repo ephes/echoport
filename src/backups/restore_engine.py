@@ -111,6 +111,34 @@ def restore_blocked_reason(target: BackupTarget) -> str | None:
     return None
 
 
+def restore_source(backup_run: BackupRun) -> dict:
+    """
+    Name and paths to restore ``backup_run`` with (see ``BackupTarget.backup_source``).
+
+    The generic runner refuses an archive whose name or paths differ from the
+    request, so it gets those recorded with the backup. Service-owned runners
+    know their own name and paths; they, and runs without a record, get the
+    target's current ones.
+    """
+    target = backup_run.target
+    if backup_run.source and target.target_mode != BackupTargetMode.SERVICE_OWNED:
+        return backup_run.source
+    return target.backup_source()
+
+
+def restore_source_changes(backup_run: BackupRun) -> list[str]:
+    """How what a restore of ``backup_run`` writes differs from the target today."""
+    archived, current = restore_source(backup_run), backup_run.target.backup_source()
+    changes = []
+    for key, label in (("name", "target name"), ("db_path", "database")):
+        if archived[key] != current[key]:
+            changes.append(f"{label}: '{archived[key]}' in the archive, '{current[key]}' today")
+    old_files, new_files = set(archived["backup_files"]), set(current["backup_files"])
+    changes += [f"only in the archive: {path}" for path in sorted(old_files - new_files)]
+    changes += [f"not in the archive: {path}" for path in sorted(new_files - old_files)]
+    return changes
+
+
 def scratch_restore_blocked_reason(target: BackupTarget) -> str | None:
     """
     Why no scratch restore may be started for ``target``, or None if one may.
@@ -368,13 +396,14 @@ def start_restore(
 def _build_restore_context(backup_run: BackupRun, run: RestoreRun) -> dict:
     """Build the context dictionary to pass to FastDeploy for restore."""
     target = backup_run.target
+    source = restore_source(backup_run)
 
     context = {
         "ECHOPORT_ACTION": "restore",
-        "ECHOPORT_TARGET": target.name,
+        "ECHOPORT_TARGET": source["name"],
         "ECHOPORT_RESTORE_ID": str(run.id),
-        "ECHOPORT_DB_PATH": target.db_path,
-        "ECHOPORT_BACKUP_FILES": ",".join(target.backup_files) if target.backup_files else "",
+        "ECHOPORT_DB_PATH": source["db_path"],
+        "ECHOPORT_BACKUP_FILES": ",".join(source["backup_files"]),
         "ECHOPORT_BUCKET": backup_run.storage_bucket,
         "ECHOPORT_KEY": backup_run.storage_key,
         "ECHOPORT_CHECKSUM": backup_run.checksum_sha256,
@@ -391,7 +420,7 @@ def _build_restore_context(backup_run: BackupRun, run: RestoreRun) -> dict:
                 "ECHOPORT_ACTION": SCRATCH_ACTION,
                 "ECHOPORT_RESTORE_DESTINATION": RestoreDestination.SCRATCH,
                 "ECHOPORT_RESTORE_KEEP_SCRATCH": "1" if run.keep_scratch else "0",
-                "ECHOPORT_RESTORE_SCRATCH_DB_PATH": target.db_path,
+                "ECHOPORT_RESTORE_SCRATCH_DB_PATH": source["db_path"],
                 "ECHOPORT_DB_PATH": SCRATCH_POISON_DB_PATH,
                 "ECHOPORT_SERVICE_NAME": SCRATCH_POISON_SERVICE,
                 "ECHOPORT_BACKUP_FILES": "",
@@ -413,13 +442,13 @@ def _scratch_location_problem(run: RestoreRun, raw: dict) -> str | None:
     root, restore_id = match.groups()
     if restore_id != str(run.pk):
         return f"runner reported the scratch path of another restore ({scratch_path})"
-    # The scratch dir sits next to the live database, in the directory that
-    # holds it (the runners' root for these targets). A service-owned target
+    # The scratch dir sits next to the requested database path, in the directory
+    # that holds it (the runners' root for these targets). A service-owned target
     # (e.g. villakunterbunt-staging, empty db_path) leaves its paths to the
     # runner, whose guard key allows only scratch dirs of its policy roots.
     # A path-driven target without a db_path never gets here (blocked reason).
     runner_owns_paths = run.target.target_mode == BackupTargetMode.SERVICE_OWNED and not run.target.db_path
-    if not runner_owns_paths and root != posixpath.dirname(run.target.db_path or ""):
+    if not runner_owns_paths and root != posixpath.dirname(restore_source(run.backup_run)["db_path"] or ""):
         return f"runner reported a scratch path outside the target's root ({scratch_path})"
     return None
 

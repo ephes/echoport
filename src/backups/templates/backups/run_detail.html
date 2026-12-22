@@ -107,6 +107,16 @@
             This action cannot be undone.
         </div>
 
+        {% if restore_source_changes %}
+        <div class="restore-warning">
+            <strong>The target has changed since this backup.</strong>
+            The restore writes to the archive's paths, not to today's:
+            <ul>
+                {% for change in restore_source_changes %}<li>{{ change }}</li>{% endfor %}
+            </ul>
+        </div>
+        {% endif %}
+
         {% if run.deletion_pending_at %}
         <p class="restore-blocked">Deletion pending. This backup cannot be restored.</p>
         {% elif restore_blocked_reason %}
@@ -128,7 +138,7 @@
             <p>This will:</p>
             <ul>
                 {% if target.service_name %}<li>Stop the <code>{{ target.service_name }}</code> service</li>{% endif %}
-                <li>Overwrite the current database{% if target.backup_files %} and {{ target.backup_files|length }} file(s){% endif %}</li>
+                <li>Overwrite {% if restore_source_changes %}the database at the archive's path{% else %}the current database{% endif %}{% if restore_source.backup_files %} and {{ restore_source.backup_files|length }} file(s){% endif %}</li>
                 {% if target.service_name %}<li>Restart the <code>{{ target.service_name }}</code> service</li>{% endif %}
             </ul>
             <div class="dialog-actions">

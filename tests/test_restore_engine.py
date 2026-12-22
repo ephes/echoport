@@ -29,6 +29,7 @@ from backups.restore_engine import (
     RestoreError,
     RestoreTimeoutError,
     _handle_deployment_finished,
+    restore_source_changes,
     start_restore,
 )
 from tests.conftest import finished_status, result_step, running_status
@@ -157,6 +158,55 @@ class TestStartRestoreSuccess:
 
         assert run.status == RestoreRunStatus.SUCCESS
         assert len(fake_fastdeploy.polled) == 2
+
+
+@pytest.mark.django_db
+class TestChangedTarget:
+    """The generic runner restores an archive only with the name and paths it was made with."""
+
+    SOURCE = {"name": "old-name", "db_path": "/tmp/old.db", "backup_files": ["/tmp/two.txt", "/tmp/gone.txt"]}
+
+    def context(self, backup_run, fake_fastdeploy):
+        fake_fastdeploy.statuses = [finished_status(SUCCESS_STEPS)]
+        start_restore(backup_run)
+        context = fake_fastdeploy.started[0][1]
+        return [context[f"ECHOPORT_{key}"] for key in ("TARGET", "DB_PATH", "BACKUP_FILES", "SERVICE_NAME")]
+
+    def test_restore_uses_the_recorded_source(self, backup_run, fake_fastdeploy):
+        BackupRun.objects.filter(pk=backup_run.pk).update(source=self.SOURCE)
+        backup_run.refresh_from_db()
+
+        assert restore_source_changes(backup_run) == [
+            "target name: 'old-name' in the archive, 'restore-engine' today",
+            "database: '/tmp/old.db' in the archive, '/tmp/restore-engine.db' today",
+            "only in the archive: /tmp/gone.txt",
+            "not in the archive: /tmp/one.txt",
+        ]
+        assert self.context(backup_run, fake_fastdeploy) == [
+            "old-name", "/tmp/old.db", "/tmp/two.txt,/tmp/gone.txt", "restore-engine.service",
+        ]
+
+    @pytest.mark.parametrize("fields", [
+        {"source": None},
+        {"source": {"name": "restore-engine", "db_path": "/tmp/restore-engine.db",
+                    "backup_files": ["/tmp/two.txt", "/tmp/one.txt"]}},
+    ])
+    def test_old_and_unchanged_runs(self, backup_run, fake_fastdeploy, fields):
+        BackupRun.objects.filter(pk=backup_run.pk).update(**fields)
+        backup_run.refresh_from_db()
+
+        assert restore_source_changes(backup_run) == []
+        name, db_path, files, _ = self.context(backup_run, fake_fastdeploy)
+        assert (name, db_path) == ("restore-engine", "/tmp/restore-engine.db")
+        assert sorted(files.split(",")) == ["/tmp/one.txt", "/tmp/two.txt"]
+
+    def test_service_owned_runner_gets_the_target_of_today(self, target, backup_run, fake_fastdeploy):
+        BackupTarget.objects.filter(pk=target.pk).update(target_mode="service_owned")
+        BackupRun.objects.filter(pk=backup_run.pk).update(source=self.SOURCE)
+        backup_run.refresh_from_db()
+
+        assert restore_source_changes(backup_run) == []
+        assert self.context(backup_run, fake_fastdeploy)[:2] == ["restore-engine", "/tmp/restore-engine.db"]
 
 
 @pytest.mark.django_db

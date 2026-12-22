@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Backups made before a path-driven target was renamed or its paths changed
+  can be restored. New runs record the name and paths they archived
+  (`BackupRun.source`, migration `0014_backuprun_source`), and a restore sends
+  those. The run page and `manage.py restore` list what has changed. Older
+  runs have no record and restore as before. See
+  [Restoring after a target changed](README.md#restoring-after-a-target-changed).
+
 - A scheduled backup that FastDeploy does not accept (its runner is busy, or
   FastDeploy is unreachable) no longer waits for the next cron time. The
   following scheduler passes try it again for up to an hour. See

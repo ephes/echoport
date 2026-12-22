@@ -329,6 +329,19 @@ class TestTriggerRestore:
         assertNotContains(response, reverse("backups:trigger_restore", args=[backup_run.id]))
         assertContains(response, f"is not active (status: {status})")
 
+    def test_run_detail_names_changes_of_the_target(self, staff_client, backup_run):
+        url = reverse("backups:run_detail", args=[backup_run.id])
+        backup_run.source = backup_run.target.backup_source()
+        backup_run.save()
+        assertNotContains(staff_client.get(url), "has changed since this backup")
+
+        backup_run.source["db_path"] = "/tmp/old.db"
+        backup_run.save()
+        response = staff_client.get(url)
+        assertContains(response, "has changed since this backup")
+        assertContains(response, "/tmp/old.db")
+        assertContains(response, "Restore Now")
+
     @pytest.mark.parametrize("status", [BackupRunStatus.FAILED, BackupRunStatus.TIMEOUT])
     @pytest.mark.parametrize("has_key", [True, False])
     def test_unsuccessful_run_archive_details(self, staff_client, backup_run, status, has_key):

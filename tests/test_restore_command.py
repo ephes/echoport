@@ -79,6 +79,16 @@ class TestRestoreCommand:
             with pytest.raises(CommandError, match="timeout.*may remain"):
                 call_command("restore", "test-restore", str(scratch_backup.pk), "--destination", "scratch")
 
+    def test_changed_target_is_reported(self, successful_backup, capsys):
+        successful_backup.source = {"name": "test-restore", "db_path": "/tmp/test.db", "backup_files": []}
+        successful_backup.save()
+        run = RestoreRun(status="success")
+        with patch("backups.management.commands.restore.start_restore", return_value=run):
+            call_command("restore", "test-restore", str(successful_backup.pk))
+        output = capsys.readouterr().out
+        assert "has changed since this backup" in output
+        assert "not in the archive: /tmp/test.txt" in output
+
     def test_target_not_found(self, capsys):
         with pytest.raises(CommandError, match="not found"):
             call_command("restore", "nonexistent", "1")

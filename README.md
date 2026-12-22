@@ -168,6 +168,21 @@ FastDeploy service `echoport-self-backup`, or by the systemd unit
 Or use Justfile shortcuts: `just backup <target>`, `just devdata`,
 `just set-storage-alias <target> <alias|paused>`
 
+### Restoring after a target changed
+
+The generic runner restores an archive only with the target name and paths it
+was made with. A backup run therefore records them when it starts, and a
+restore, live or scratch, sends the recorded values. If they differ from the
+target today, the run page and `manage.py restore` list the differences.
+
+After a database or file has moved, such a restore writes to the **old**
+path. The service keeps using the new one, so move the restored data there
+afterwards. The service to stop and the owner always come from the target today.
+
+Service-owned targets get today's values, because their runners know their own
+paths. Runs from before this record existed do too: for those, set the target
+back to its old name and paths while restoring.
+
 ### Backup runner result
 
 After upload, emit one FastDeploy step with this single-line `message` (example):

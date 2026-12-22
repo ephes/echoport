@@ -24,6 +24,8 @@ from .backup_engine import get_active_run, start_backup, _mark_run_failed
 from .restore_engine import (
     get_active_restore,
     restore_blocked_reason,
+    restore_source,
+    restore_source_changes,
     reserve_restore,
     start_restore,
     _mark_run_failed as _mark_restore_failed,
@@ -158,6 +160,8 @@ def _render_run_detail(request, run, status=200):
         "active_backup": get_active_run(target),
         "active_restore": get_active_restore(target),
         "restore_blocked_reason": restore_blocked_reason(target),
+        "restore_source": restore_source(run),
+        "restore_source_changes": restore_source_changes(run),
     }
 
     return render(request, "backups/run_detail.html", context, status=status)

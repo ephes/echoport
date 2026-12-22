@@ -131,6 +131,16 @@ class TestStartBackupSuccess:
         assert context["ECHOPORT_KEY_PREFIX"] == f"engine-test/{context['ECHOPORT_TIMESTAMP']}"
         assert fake_fastdeploy.exited == 1
 
+    def test_records_what_the_archive_holds(self, short_target, fake_fastdeploy):
+        fake_fastdeploy.statuses = [finished_status([result_step(BACKUP_RESULT)])]
+
+        run = start_backup(short_target)
+
+        run.refresh_from_db()
+        assert run.source == {
+            "name": "engine-test", "db_path": short_target.db_path, "backup_files": short_target.backup_files,
+        }
+
     def test_legacy_result_uses_reserved_bucket_and_can_be_restored(self, short_target, fake_fastdeploy):
         existing = _pending_backup(short_target)
         short_target.storage_bucket = "changed"

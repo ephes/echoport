@@ -32,6 +32,7 @@ from backups.restore_engine import (
     RestoreError,
     RestoreTimeoutError,
     restore_blocked_reason,
+    restore_source_changes,
     scratch_restore_blocked_reason,
     start_restore,
 )
@@ -119,6 +120,17 @@ class Command(BaseCommand):
             f"Starting {destination} restore for target '{target_name}' "
             f"from backup run {backup_run_id}..."
         )
+
+        changes = restore_source_changes(backup_run)
+        if changes:
+            self.stdout.write(
+                self.style.WARNING(
+                    "The target has changed since this backup. "
+                    "The restore uses the archive's name and paths, not today's:"
+                )
+            )
+            for change in changes:
+                self.stdout.write(f"  {change}")
 
         try:
             run = start_restore(

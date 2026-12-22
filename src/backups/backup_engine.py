@@ -197,8 +197,9 @@ def start_backup(
             # If it was reaped as stale meanwhile (e.g. this worker was paused),
             # another operation may already own the target: do not deploy.
             run.status = BackupRunStatus.RUNNING
+            run.source = target.backup_source()
             if not save_if_still_active(
-                run, [BackupRunStatus.PENDING], ["status"], insert_if_missing=False
+                run, [BackupRunStatus.PENDING], ["status", "source"], insert_if_missing=False
             ):
                 raise BackupError(
                     f"Backup run {run.id} is no longer pending (status '{run.status}'); "

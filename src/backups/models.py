@@ -235,6 +235,14 @@ class BackupTarget(models.Model):
             or _normalize_systemd_unit(self.service_name) == SELF_SYSTEMD_UNIT
         )
 
+    def backup_source(self) -> dict:
+        """The name and paths a backup sends to its runner (stored as ``BackupRun.source``)."""
+        return {
+            "name": self.name,
+            "db_path": self.db_path,
+            "backup_files": list(self.backup_files or []),
+        }
+
     def clean(self):
         """
         Model-level validation, called by full_clean().
@@ -463,6 +471,15 @@ class BackupRun(models.Model):
         blank=True,
         editable=False,
         help_text="Capabilities the runner reported with this backup",
+    )
+
+    # BackupTarget.backup_source() when this backup started. The archive holds
+    # these, so a restore needs them after the target changed.
+    source = models.JSONField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="Target name and paths of this backup (empty for older runs)",
     )
 
     # Error handling
