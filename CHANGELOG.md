@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A scheduled backup that FastDeploy does not accept (its runner is busy, or
+  FastDeploy is unreachable) no longer waits for the next cron time. The
+  following scheduler passes try it again for up to an hour. See
+  [Refused starts](README.md#refused-starts).
+
 - Keep reported archive details when a deployment step fails after upload.
   The run page now shows the location on failed and timed-out runs without
   enabling restore.

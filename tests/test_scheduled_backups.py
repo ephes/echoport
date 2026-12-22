@@ -2,16 +2,18 @@
 Tests for scheduled backup functionality.
 """
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.utils import timezone
 
 from backups.backup_engine import BackupError
+from backups.fastdeploy_client import DeploymentStartError
 from backups.management.commands.run_scheduled_backups import Command
 from backups.models import BackupRun, BackupRunStatus, BackupStatus, BackupTarget, BackupTrigger
 from backups.templatetags.backup_tags import next_scheduled_run
+from tests.conftest import finished_status, result_step
 
 
 @pytest.fixture
@@ -159,6 +161,57 @@ class TestIsDueForBackup:
 
         # Should not raise, should return False
         assert command._is_due_for_backup(invalid_schedule_target, now) is False
+
+
+class TestRefusedStart:
+    """A run FastDeploy never accepted does not use up its cron time."""
+
+    # The schedule is daily at 02:00.
+    CYCLE = datetime(2026, 12, 21, 2, 0, tzinfo=dt_timezone.utc)
+
+    def attempt(self, target, minutes, **fields):
+        return BackupRun.objects.create(
+            target=target,
+            trigger=BackupTrigger.SCHEDULED,
+            started_at=self.CYCLE + timedelta(minutes=minutes),
+            **{"status": BackupRunStatus.FAILED, "error_message": "HTTP 409", **fields},
+        )
+
+    def due(self, target, minutes):
+        return Command()._is_due_for_backup(target, self.CYCLE + timedelta(minutes=minutes))
+
+    def test_is_retried_for_an_hour_after_the_first_attempt(self, scheduled_target):
+        self.attempt(scheduled_target, -1440, status=BackupRunStatus.SUCCESS)
+        self.attempt(scheduled_target, 10)
+        self.attempt(scheduled_target, 60)
+
+        assert self.due(scheduled_target, 65) is True
+        assert self.due(scheduled_target, 70) is False
+        assert self.due(scheduled_target, 1441) is True  # the next day
+
+    @pytest.mark.parametrize("fields", [
+        {"fastdeploy_deployment_id": 7},
+        {"status": BackupRunStatus.SUCCESS},
+        {"status": BackupRunStatus.TIMEOUT},
+    ])
+    def test_other_outcomes_use_up_the_cron_time(self, scheduled_target, fields):
+        self.attempt(scheduled_target, 1)
+        self.attempt(scheduled_target, 6, **fields)
+
+        assert self.due(scheduled_target, 11) is False
+
+    def test_busy_runner_is_retried_on_the_next_pass(self, scheduled_target, fake_fastdeploy):
+        fake_fastdeploy.start_error = DeploymentStartError("HTTP 409: still running")
+        with pytest.raises(SystemExit):
+            Command().handle(dry_run=False)
+        fake_fastdeploy.start_error = None
+        fake_fastdeploy.statuses = [finished_status([result_step({
+            "success": True, "key": "scheduled-test/x.tar.gz", "checksum_sha256": "a" * 64,
+        })])]
+        with pytest.raises(SystemExit):
+            Command().handle(dry_run=False)
+
+        assert [run.status for run in BackupRun.objects.order_by("pk")] == ["failed", "success"]
 
 
 class TestGetLastScheduledRun:

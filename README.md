@@ -266,6 +266,15 @@ runners that support it (ops-library `echoport_backup`,
 which allows only paths inside the scratch dir. The web UI starts live
 restores only.
 
+### Refused starts
+
+FastDeploy runs one deployment per service at a time and answers a second
+start with HTTP 409, so a slow backup can block other targets on the same
+runner. A scheduled run that failed without a FastDeploy deployment has not
+used up its cron time: every `run_scheduled_backups` pass tries again until an
+hour after the first attempt of that cron time. Each attempt is its own failed
+run. A run that got a deployment is not repeated, whatever its outcome.
+
 ### Stale runs
 
 Only one backup and one restore can be active (pending/running) per target.

@@ -19,6 +19,10 @@ runs for a late result: FastDeploy cannot cancel a deployment, so one that
 finishes after its run timed out may still upload an archive. That archive's
 storage key is recorded on the (still timed-out) run.
 
+A scheduled backup FastDeploy did not accept (e.g. its runner was busy) is
+tried again on the following passes, for START_RETRY_WINDOW after the first
+attempt of that cron time.
+
 The command uses a file lock to prevent overlapping instances.
 """
 
@@ -27,6 +31,7 @@ import fcntl
 import logging
 import os
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from croniter import CroniterBadCronError, CroniterBadDateError, croniter
@@ -41,10 +46,13 @@ from backups.backup_engine import (
     reconcile_timed_out_runs,
     start_backup,
 )
-from backups.models import BackupRunStatus, BackupStatus, BackupTarget, BackupTrigger
+from backups.models import BackupRun, BackupRunStatus, BackupStatus, BackupTarget, BackupTrigger
 from backups.run_reaper import reap_all_stale_runs
 
 logger = logging.getLogger(__name__)
+
+# How long a scheduled backup whose start was refused is tried again.
+START_RETRY_WINDOW = timedelta(hours=1)
 
 
 def _get_lock_file_path() -> Path:
@@ -245,6 +253,8 @@ class Command(BaseCommand):
         2. If the last scheduled run (trigger=scheduled) started before that time,
            the backup is due
         3. If there's no previous scheduled run, the backup is due (immediate first run)
+        4. If the last scheduled run never got a FastDeploy deployment, the backup
+           stays due for START_RETRY_WINDOW after the first attempt
         """
         if not target.schedule:
             return False
@@ -263,7 +273,9 @@ class Command(BaseCommand):
                 return True
 
             # Compare: if last run started before the last scheduled time, we're due
-            is_due = last_run.started_at < last_scheduled_time
+            is_due = last_run.started_at < last_scheduled_time or self._retry_start(
+                target, last_run, last_scheduled_time, now
+            )
 
             if is_due:
                 logger.debug(
@@ -284,6 +296,17 @@ class Command(BaseCommand):
                 self.style.WARNING(f"  Skipping '{target.name}': invalid schedule '{target.schedule}'")
             )
             return False
+
+    def _retry_start(
+        self, target: BackupTarget, last_run: BackupRun, last_scheduled_time: datetime, now: datetime
+    ) -> bool:
+        """Whether ``last_run`` was refused at the start and may be tried again."""
+        if last_run.status != BackupRunStatus.FAILED or last_run.fastdeploy_deployment_id is not None:
+            return False
+        first_attempt = target.runs.filter(
+            trigger=BackupTrigger.SCHEDULED, started_at__gte=last_scheduled_time
+        ).earliest("started_at")
+        return now < first_attempt.started_at + START_RETRY_WINDOW
 
     def _trigger_backup(self, target: BackupTarget) -> str:
         """
