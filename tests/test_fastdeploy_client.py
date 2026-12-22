@@ -34,6 +34,7 @@ def client():
     httpx.Response(200, content=b"\xff\xfe\xfa"),
     httpx.Response(200, json=["x"]),
     httpx.Response(200, json={"status": "ok"}),
+    httpx.Response(200, json={**DEPLOYMENT, "id": 8, "finished": "x"}),
     httpx.Response(200, json={**DEPLOYMENT, "steps": None}),
     httpx.Response(200, json={**DEPLOYMENT, "steps": ["x"]}),
     httpx.Response(502),

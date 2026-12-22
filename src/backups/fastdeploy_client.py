@@ -326,6 +326,8 @@ class FastDeployClient:
             response = self.client.get(f"/deployments/{deployment_id}")
             response.raise_for_status()
             data = response.json()
+            if data["id"] != deployment_id:
+                raise ValueError(f"answer is about deployment {data['id']!r}")
             steps = data.get("steps", [])
             if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
                 raise ValueError("steps is not a list of objects")
