@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.conf import settings
 from django.db import models
 from django.db.models.functions import Lower
@@ -27,6 +29,9 @@ def _normalize_systemd_unit(value: str | None) -> str:
 # BackupTarget.storage_alias under which retention leaves the target alone:
 # while its archives move between stores, neither store holds all of them.
 STORAGE_ALIAS_PAUSED = ""
+
+# How long a scheduled backup whose start was refused is tried again.
+START_RETRY_WINDOW = timedelta(hours=1)
 
 
 def default_storage_alias() -> str:
@@ -385,6 +390,29 @@ class BackupTarget(models.Model):
         """Get the most recent scheduled backup run for this target (any status)."""
         return self.runs.filter(trigger=BackupTrigger.SCHEDULED).order_by("-started_at").first()
 
+    def get_recent_runs(self, limit: int) -> "list[BackupRun]":
+        """
+        Get the newest backup runs, ``limit`` of them plus repeated refused starts.
+
+        The scheduler repeats a refused start on every pass, each time as a run
+        of its own. Those within START_RETRY_WINDOW count as one run, so an
+        outage of FastDeploy does not quickly push the last good backups out.
+        """
+        runs: list[BackupRun] = []
+        counted = 0
+        counted_refusal = None
+        for run in self.runs.order_by("-started_at", "-id").defer("logs").iterator():
+            if run.trigger == BackupTrigger.SCHEDULED and run.start_refused:
+                if counted_refusal and counted_refusal - run.started_at < START_RETRY_WINDOW:
+                    runs.append(run)
+                    continue
+                counted_refusal = run.started_at
+            if counted == limit:
+                break
+            counted += 1
+            runs.append(run)
+        return runs
+
 
 def exact_name_hint(name: str) -> str:
     """
@@ -526,6 +554,11 @@ class BackupRun(models.Model):
     def is_active(self):
         """Check if this backup run is still in progress."""
         return self.status in [BackupRunStatus.PENDING, BackupRunStatus.RUNNING]
+
+    @property
+    def start_refused(self):
+        """Check if this backup run failed without a FastDeploy deployment."""
+        return self.status == BackupRunStatus.FAILED and self.fastdeploy_deployment_id is None
 
 
 class RestoreRunStatus(models.TextChoices):

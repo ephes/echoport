@@ -43,6 +43,9 @@ from .models import (
 
 logger = logging.getLogger(__name__)
 
+# Number of backup runs listed on the target page (repeated refused starts count once).
+BACKUP_HISTORY_LIMIT = 50
+
 # Number of restores listed on the target and backup run pages.
 RESTORE_HISTORY_LIMIT = 20
 
@@ -123,7 +126,7 @@ def target_detail(request, target_id):
     Show details for a specific backup target including backup and restore history.
     """
     target = get_object_or_404(BackupTarget, id=target_id)
-    runs = target.runs.all()[:50]  # Last 50 runs
+    runs = target.get_recent_runs(BACKUP_HISTORY_LIMIT)
     # Read-only history; the template only needs backup_run_id, so no join.
     restores = target.restore_runs.order_by("-started_at", "-id")[:RESTORE_HISTORY_LIMIT]
 

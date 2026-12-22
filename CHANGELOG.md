@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- The scheduler reads each target again when its turn comes. A target paused,
+  deleted or changed while the same pass was still backing up other targets was
+  backed up with its old settings. See
+  [Changing a target during a scheduler pass](README.md#changing-a-target-during-a-scheduler-pass).
+
+- Repeated refused starts of a scheduled backup no longer push the last good
+  backups off the target page within hours: those within an hour count as one
+  of its 50 runs. See [Refused starts](README.md#refused-starts).
+
 - Backups made before a path-driven target was renamed or its paths changed
   can be restored. New runs record the name and paths they archived
   (`BackupRun.source`, migration `0014_backuprun_source`), and a restore sends

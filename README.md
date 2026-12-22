@@ -60,7 +60,7 @@ Backup target model note:
 ## Dashboard
 
 - **Dashboard** (`/`): one card per target with the last backup and a "Backup Now" button.
-- **Target page** (`/targets/<id>/`): configuration, the last 50 backups and the last 20 restores. Each restore row links to its restore page and to the backup it was restored from, with destination (Live or Scratch), status, start time, duration and who triggered it.
+- **Target page** (`/targets/<id>/`): configuration, the last 50 backups (more rows if [refused starts](#refused-starts) were repeated) and the last 20 restores. Each restore row links to its restore page and to the backup it was restored from, with destination (Live or Scratch), status, start time, duration and who triggered it.
 - **Backup run page** (`/runs/<id>/`): result, logs and the last 20 restores made from that backup. Staff users also see the "Restore Now" action for successful backups of active targets.
 - **Restore page** (`/restores/<id>/`): status (polled while running), source backup, logs and errors.
 
@@ -290,7 +290,16 @@ start with HTTP 409, so a slow backup can block other targets on the same
 runner. A scheduled run that failed without a FastDeploy deployment has not
 used up its cron time: every `run_scheduled_backups` pass tries again until an
 hour after the first attempt of that cron time. Each attempt is its own failed
-run. A run that got a deployment is not repeated, whatever its outcome.
+run. The target page shows each one but counts those within an hour as one of
+its 50 runs, so an outage pushes good backups off the page no faster than one
+failed run an hour would. A run that got a deployment is not repeated, whatever its outcome.
+
+### Changing a target during a scheduler pass
+
+A pass runs due backups one after another and reads each target when its turn
+comes. A target that was paused, disabled, deleted or lost its schedule by then
+is skipped; one whose paths changed is backed up with the new paths. A backup
+that has already started is not affected.
 
 ### Tracking a deployment
 

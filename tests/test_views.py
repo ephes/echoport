@@ -20,6 +20,7 @@ from backups.models import (
     BackupRun,
     BackupRunStatus,
     BackupTarget,
+    BackupTrigger,
     RestoreRun,
     RestoreRunStatus,
 )
@@ -564,6 +565,51 @@ class TestRestoreHistory:
 
         assert len(response.context["restores"]) == limit
         assert f"Showing the {limit} most recent restores." in response.content.decode()
+
+    def test_target_detail_counts_repeated_refused_starts_once(self, user_client, target):
+        """An outage of FastDeploy must not push the last backups off the page."""
+        now = timezone.now()
+
+        def run(started_at, status=BackupRunStatus.FAILED, trigger=BackupTrigger.SCHEDULED, **fields):
+            return BackupRun.objects.create(
+                target=target, status=status, trigger=trigger, started_at=started_at, **fields
+            )
+
+        # 10 hours without FastDeploy: every hourly backup is tried 12 times.
+        for minutes in range(0, 600, 5):
+            run(now - timedelta(minutes=minutes))
+        successes = [
+            run(now - timedelta(hours=hours), BackupRunStatus.SUCCESS)
+            for hours in range(11, 71)
+        ]
+
+        response = user_client.get(reverse("backups:target_detail", args=[target.id]))
+
+        shown = list(response.context["runs"])
+        assert len(shown) == 120 + views.BACKUP_HISTORY_LIMIT - 10
+        assert shown[120:] == successes[:views.BACKUP_HISTORY_LIMIT - 10]
+
+    @pytest.mark.parametrize("fields", [
+        {"trigger": BackupTrigger.MANUAL},
+        {"fastdeploy_deployment_id": 7},
+        {"status": BackupRunStatus.SUCCESS},
+    ])
+    def test_target_detail_counts_other_runs_one_by_one(self, user_client, target, fields):
+        now = timezone.now()
+        for seconds in range(views.BACKUP_HISTORY_LIMIT + 3):
+            BackupRun.objects.create(
+                target=target,
+                started_at=now - timedelta(seconds=seconds),
+                **{
+                    "status": BackupRunStatus.FAILED,
+                    "trigger": BackupTrigger.SCHEDULED,
+                    **fields,
+                },
+            )
+
+        response = user_client.get(reverse("backups:target_detail", args=[target.id]))
+
+        assert len(response.context["runs"]) == views.BACKUP_HISTORY_LIMIT
 
     def test_target_detail_query_count_is_bounded(
         self, user_client, backup_run, django_assert_max_num_queries

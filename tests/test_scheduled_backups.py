@@ -214,6 +214,46 @@ class TestRefusedStart:
         assert [run.status for run in BackupRun.objects.order_by("pk")] == ["failed", "success"]
 
 
+class TestTargetChangesDuringPass:
+    """A pass takes minutes: each target counts as it is when its turn comes."""
+
+    def test_later_targets_are_read_again(self, scheduled_target, fake_fastdeploy):
+        def later(name):
+            return BackupTarget.objects.create(
+                name=name,
+                fastdeploy_service="echoport-backup",
+                service_name=f"{name}.service",
+                db_path=f"/tmp/{name}.db",
+                schedule="0 2 * * *",
+            )
+
+        moved, paused, deleted = later("t-moved"), later("t-paused"), later("t-removed")
+        unscheduled = later("t-unscheduled")
+        poll = fake_fastdeploy.get_deployment_status
+
+        def change_targets_during_first_backup(deployment_id):
+            if len(fake_fastdeploy.started) == 1:
+                BackupTarget.objects.filter(pk=moved.pk).update(db_path="/tmp/new.db")
+                BackupTarget.objects.filter(pk=paused.pk).update(status=BackupStatus.PAUSED)
+                BackupTarget.objects.filter(pk=unscheduled.pk).update(schedule="")
+                BackupTarget.objects.filter(pk=deleted.pk).delete()
+            return poll(deployment_id)
+
+        fake_fastdeploy.get_deployment_status = change_targets_during_first_backup
+        fake_fastdeploy.statuses = [finished_status([result_step({
+            "success": True, "key": "x/1.tar.gz", "checksum_sha256": "a" * 64,
+        })])]
+
+        with pytest.raises(SystemExit) as exit_info:
+            Command().handle(dry_run=False)
+
+        assert exit_info.value.code == 0
+        assert [
+            (context["ECHOPORT_TARGET"], context["ECHOPORT_DB_PATH"])
+            for _, context in fake_fastdeploy.started
+        ] == [("scheduled-test", "/tmp/test.db"), ("t-moved", "/tmp/new.db")]
+
+
 class TestGetLastScheduledRun:
     """Tests for the get_last_scheduled_run model method."""
 

@@ -23,6 +23,9 @@ A scheduled backup FastDeploy did not accept (e.g. its runner was busy) is
 tried again on the following passes, for START_RETRY_WINDOW after the first
 attempt of that cron time.
 
+Each target is read again when its turn comes, so a change made during a long
+pass counts for the targets that have not started yet.
+
 The command uses a file lock to prevent overlapping instances.
 """
 
@@ -31,7 +34,7 @@ import fcntl
 import logging
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 from croniter import CroniterBadCronError, CroniterBadDateError, croniter
@@ -46,13 +49,17 @@ from backups.backup_engine import (
     reconcile_timed_out_runs,
     start_backup,
 )
-from backups.models import BackupRun, BackupRunStatus, BackupStatus, BackupTarget, BackupTrigger
+from backups.models import (
+    START_RETRY_WINDOW,
+    BackupRun,
+    BackupRunStatus,
+    BackupStatus,
+    BackupTarget,
+    BackupTrigger,
+)
 from backups.run_reaper import reap_all_stale_runs
 
 logger = logging.getLogger(__name__)
-
-# How long a scheduled backup whose start was refused is tried again.
-START_RETRY_WINDOW = timedelta(hours=1)
 
 
 def _get_lock_file_path() -> Path:
@@ -208,8 +215,14 @@ class Command(BaseCommand):
         skipped = 0
         errors = 0
 
-        for target in targets:
-            if self._is_due_for_backup(target, now):
+        # Backups run one after another, so a pass can take long. Read each target
+        # when its turn comes: it may have been changed, paused or deleted since.
+        for target_id, name in list(targets.values_list("pk", "name")):
+            target = targets.filter(pk=target_id).first()
+            if target is None:
+                self.stdout.write(f"  Skipping '{name}': no longer active with a schedule")
+                skipped += 1
+            elif self._is_due_for_backup(target, now):
                 if dry_run:
                     self.stdout.write(f"  [DRY RUN] Would trigger backup for '{target.name}'")
                     triggered += 1
@@ -301,7 +314,7 @@ class Command(BaseCommand):
         self, target: BackupTarget, last_run: BackupRun, last_scheduled_time: datetime, now: datetime
     ) -> bool:
         """Whether ``last_run`` was refused at the start and may be tried again."""
-        if last_run.status != BackupRunStatus.FAILED or last_run.fastdeploy_deployment_id is not None:
+        if not last_run.start_refused:
             return False
         first_attempt = target.runs.filter(
             trigger=BackupTrigger.SCHEDULED, started_at__gte=last_scheduled_time
