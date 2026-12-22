@@ -7,6 +7,7 @@ Provides synchronous HTTP client for triggering deployments and polling status.
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -14,6 +15,11 @@ import httpx
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
+
+# Consecutive 404 answers after which a deployment counts as gone (a minute at
+# the default poll interval). A proxy in front of a restarting FastDeploy can
+# answer 404 for a deployment that is still running.
+MAX_NOT_FOUND_ANSWERS = 12
 
 
 class FastDeployError(Exception):
@@ -280,17 +286,27 @@ class FastDeployClient:
                 json=payload,
             )
             response.raise_for_status()
-            data = response.json()
-            deployment_id = data["id"]
+            deployment_id = response.json()["id"]
+            if type(deployment_id) is not int:
+                raise ValueError(f"invalid deployment id {deployment_id!r}")
             logger.info(f"Deployment started with ID: {deployment_id}")
             return deployment_id
 
         except httpx.HTTPStatusError as e:
             logger.error(f"Failed to start deployment: {e.response.status_code} - {e.response.text}")
-            raise DeploymentStartError(f"HTTP {e.response.status_code}: {e.response.text}") from e
-        except httpx.RequestError as e:
-            logger.error(f"Request error starting deployment: {e}")
-            raise DeploymentStartError(str(e)) from e
+            message = f"HTTP {e.response.status_code}: {e.response.text}"
+            # A gateway may have lost the answer to a request it had passed on.
+            unknown = e.response.status_code in (502, 504)
+            error: Exception = e
+        except (httpx.RequestError, ValueError, KeyError, TypeError) as e:
+            logger.error(f"Request error starting deployment: {e!r}")
+            message = str(e) or repr(e)
+            # Without a connection nothing was sent; anything else may have arrived.
+            unknown = not isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout))
+            error = e
+        if unknown:
+            message = f"outcome unknown, FastDeploy may have started the deployment ({message})"
+        raise DeploymentStartError(message) from error
 
     def get_deployment_status(self, deployment_id: int) -> DeploymentStatus:
         """
@@ -304,18 +320,22 @@ class FastDeployClient:
 
         Raises:
             DeploymentNotFoundError: If deployment doesn't exist
+            FastDeployError: If the request failed or the answer is unusable
         """
         try:
             response = self.client.get(f"/deployments/{deployment_id}")
             response.raise_for_status()
             data = response.json()
+            steps = data.get("steps", [])
+            if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
+                raise ValueError("steps is not a list of objects")
 
             return DeploymentStatus(
                 id=data["id"],
                 service_id=data["service_id"],
                 started=data.get("started"),
                 finished=data.get("finished"),
-                steps=data.get("steps", []),
+                steps=steps,
             )
 
         except httpx.HTTPStatusError as e:
@@ -324,6 +344,9 @@ class FastDeployClient:
             raise FastDeployError(f"HTTP {e.response.status_code}: {e.response.text}") from e
         except httpx.RequestError as e:
             raise FastDeployError(str(e)) from e
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            # For example a proxy's HTML page with status 200.
+            raise FastDeployError(f"Unusable status answer: {e!r}") from e
 
     @staticmethod
     def parse_echoport_result(steps: list[dict[str, Any]]) -> BackupResult | None:
@@ -371,3 +394,38 @@ class FastDeployClient:
 
         logger.warning("No ECHOPORT_RESULT found in step messages")
         return None
+
+
+def wait_for_deployment(
+    client: FastDeployClient, deployment_id: int, timeout: float
+) -> DeploymentStatus | None:
+    """
+    Poll a deployment until it finishes. Returns None after ``timeout`` seconds.
+
+    The time spent waiting for answers counts. Failed polls are retried.
+
+    Raises:
+        DeploymentNotFoundError: After MAX_NOT_FOUND_ANSWERS such answers in a row
+    """
+    poll_interval = getattr(settings, "FASTDEPLOY_POLL_INTERVAL", 5)
+    deadline = time.monotonic() + timeout
+    not_found = 0
+
+    while time.monotonic() < deadline:
+        time.sleep(poll_interval)
+        try:
+            status = client.get_deployment_status(deployment_id)
+        except DeploymentNotFoundError as e:
+            not_found += 1
+            if not_found >= MAX_NOT_FOUND_ANSWERS:
+                raise
+            logger.warning(f"Error polling deployment status: {e}")
+            continue
+        except FastDeployError as e:
+            not_found = 0
+            logger.warning(f"Error polling deployment status: {e}")
+            continue
+        not_found = 0
+        if status.is_finished:
+            return status
+    return None

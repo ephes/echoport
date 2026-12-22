@@ -92,7 +92,7 @@ The restore lists are read-only; restores are still started only from a backup r
 | `ECHOPORT_CACHE_DIR` | Lock file location (default: system temp) |
 | `MINIO_ALIASES` | mc aliases a target's `storage_alias` may name, comma-separated (default: `minio,rustfs`; entries are stripped, empty ones dropped); must include `MINIO_ALIAS`, see [Object store (S3) configuration](#object-store-s3-configuration) |
 | `ECHOPORT_STALE_RUN_GRACE_SECONDS` | Grace added to a target's `timeout_seconds` before a still pending/running run is reaped as stale (default: `900`) |
-| `ECHOPORT_LATE_RESULT_WINDOW_SECONDS` | How long after it started a timed-out backup run is checked for a late archive (default: `86400`) |
+| `ECHOPORT_LATE_RESULT_WINDOW_SECONDS` | How long after it started a timed-out or failed backup run is checked for a late archive (default: `86400`) |
 | `ECHOPORT_HEALTH_OVERDUE_GRACE_MINUTES` | Minutes after the first missed cron time before `/api/health/` reports a target without a successful run as `overdue` (default: `60`; `0` restores immediate overdue). See [Health Response Contract](docs/adding-backup-targets.md#health-response-contract) |
 
 ### Object store (S3) configuration
@@ -139,7 +139,7 @@ chmod 600 .env  # Restrict .env permissions
 |---------|-------------|
 | `backup <target>` | Run manual backup for a target |
 | `restore <target> <run_id> [--destination live\|scratch] [--keep-scratch]` | Run a restore synchronously; `scratch` restores next to the live data instead (see [Scratch restores](#scratch-restores)) |
-| `run_scheduled_backups` | Reap stale runs, record late archives of timed-out backups, then check and run due scheduled backups (cron); `--reap-only` only reaps |
+| `run_scheduled_backups` | Reap stale runs, record late archives of timed-out and failed backups, then check and run due scheduled backups (cron); `--reap-only` only reaps |
 | `check_backup_objects <target> [--limit N]` | [Check recent archives](docs/adding-backup-targets.md#checking-recent-archives) against the target’s store, read-only (default 3) |
 | `cleanup_old_backups` | Delete backups older than retention_days (see Retention cleanup) |
 | `set_storage_alias <target> <alias\|paused>` | Set the object store retention deletes a target's archives from, or pause its retention (see [One store per target](#one-store-per-target)) |
@@ -275,6 +275,18 @@ used up its cron time: every `run_scheduled_backups` pass tries again until an
 hour after the first attempt of that cron time. Each attempt is its own failed
 run. A run that got a deployment is not repeated, whatever its outcome.
 
+### Tracking a deployment
+
+Echoport polls the deployment until it finishes or `timeout_seconds` have
+passed, waiting time included. Failed requests and answers that are not a
+deployment status are retried. Only 12 consecutive 404 answers (about a minute)
+mean that the deployment is gone and fail the run: a proxy can answer 404 while
+FastDeploy restarts.
+
+If the answer to the start request is lost, the run fails with "outcome
+unknown, FastDeploy may have started the deployment". Check FastDeploy before
+repeating a restore.
+
 ### Stale runs
 
 Only one backup and one restore can be active (pending/running) per target.
@@ -288,13 +300,13 @@ happens at the start of every `run_scheduled_backups` pass (not with
 `--dry-run`), with `run_scheduled_backups --reap-only`, and before a backup or
 restore of the same target starts (CLI, scheduler or UI). A reaped run never
 flips back to success or failure if its original process turns out to be
-alive and finishes later. Keep the grace above the longest real poll overrun.
+alive and finishes later. Keep the grace above the duration of one poll request.
 
-### Late results of timed-out backups
+### Late results of timed-out and failed backups
 
 FastDeploy has no cancel API, so marking a backup run `timeout` (by the
-polling engine or by the reaper) does not stop its deployment. If that
-deployment finishes later, every normal `run_scheduled_backups` pass (not
+polling engine or by the reaper) does not stop its deployment. Nor does marking
+it `failed` when tracking broke off. If that deployment finishes later, every normal `run_scheduled_backups` pass (not
 `--dry-run` or `--reap-only`) collects its outcome while the run is younger
 than `ECHOPORT_LATE_RESULT_WINDOW_SECONDS` (default 24 h). The run's logs get
 the deployment's step output, prefixed with `[late result]`, and the run is
@@ -303,8 +315,8 @@ For a confirmed upload (`success: true`, no error, usable key), the run
 records the key and any valid checksum, size and file count. Its error
 message confirms the upload. An explicit failure leaves only the logs. A missing, malformed or
 contradictory success flag leaves usable fields for investigation without
-counting the upload as confirmed. The run stays `timeout`. A deployment still running, or one FastDeploy cannot be
-reached for, is retried on the next pass.
+counting the upload as confirmed. The run keeps its status. A deployment that is
+still running, not found, or not reachable is retried on the next pass.
 
 ### Retention cleanup
 
@@ -494,7 +506,7 @@ in-memory SQLite). Tests marked `django_db(transaction=True)`, such as the
 |---------|----------|
 | **Backup stuck in PENDING** | Check FastDeploy logs, verify `FASTDEPLOY_SERVICE_TOKEN` |
 | **Run stuck pending/running after a restart ("backup already in progress")** | The process polling it was killed. It is reaped as `timeout` once older than the target timeout plus `ECHOPORT_STALE_RUN_GRACE_SECONDS` (the next scheduler pass, or `manage.py run_scheduled_backups --reap-only`, does this without waiting for a due backup). Runs younger than that are left alone |
-| **Timed-out backup run shows a storage key** | Its deployment reported an archive after timeout. Check the error message for confirmation or invalid fields (see "Late results of timed-out backups"). The run stays `timeout`; raise the target's `timeout_seconds` if this happens regularly |
+| **Timed-out backup run shows a storage key** | Its deployment reported an archive after timeout. Check the error message for confirmation or invalid fields (see "Late results of timed-out and failed backups"). The run stays `timeout`; raise the target's `timeout_seconds` if this happens regularly |
 | **Backups fail with HTTP 401** | The FastDeploy service token expired or is a legacy token FastDeploy no longer accepts. Run `manage.py check_service_tokens` and re-issue the flagged tokens |
 | **Object store (S3) upload failed** | Check `mc alias` configuration and bucket permissions |
 | **Restore blocked** | Restore requires valid checksum. Re-run backup if checksum missing |

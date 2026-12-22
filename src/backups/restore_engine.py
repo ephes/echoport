@@ -10,9 +10,7 @@ errors when mixing async code with ORM operations.
 import logging
 import posixpath
 import re
-import time
 
-from django.conf import settings
 from django.db import IntegrityError, OperationalError, close_old_connections, connection, transaction
 from django.utils import timezone
 
@@ -21,8 +19,8 @@ from .fastdeploy_client import (
     DeploymentStartError,
     EndpointConfigError,
     FastDeployClient,
-    FastDeployError,
     get_fastdeploy_config,
+    wait_for_deployment,
 )
 from .models import (
     BackupRun,
@@ -331,31 +329,15 @@ def start_restore(
                 _mark_run_failed(run, str(e))
                 raise RestoreError(f"Failed to start restore deployment: {e}") from e
 
-            # Poll for completion
-            poll_interval = getattr(settings, "FASTDEPLOY_POLL_INTERVAL", 5)
             timeout = target.timeout_seconds
-            elapsed = 0
-
-            while elapsed < timeout:
-                time.sleep(poll_interval)
-                elapsed += poll_interval
-
-                try:
-                    status = client.get_deployment_status(deployment_id)
-                except DeploymentNotFoundError:
-                    logger.error(f"Deployment {deployment_id} disappeared")
-                    _mark_run_failed(run, "Deployment not found")
-                    raise RestoreError("Deployment disappeared during execution")
-                except FastDeployError as e:
-                    logger.warning(f"Error polling deployment status: {e}")
-                    continue  # Retry on transient errors
-
-                if status.is_finished:
-                    return _handle_deployment_finished(run, status, client)
-
-                logger.debug(
-                    f"Restore {run.id} still running (elapsed: {elapsed}s, timeout: {timeout}s)"
-                )
+            try:
+                status = wait_for_deployment(client, deployment_id, timeout)
+            except DeploymentNotFoundError:
+                logger.error(f"Deployment {deployment_id} disappeared")
+                _mark_run_failed(run, "Deployment not found")
+                raise RestoreError("Deployment disappeared during execution")
+            if status is not None:
+                return _handle_deployment_finished(run, status, client)
 
             # Timeout reached
             logger.error(f"Restore {run.id} timed out after {timeout}s")

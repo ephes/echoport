@@ -210,15 +210,41 @@ class TestReconcileTimedOutRuns:
         assert run.storage_key == ""
         assert run.logs.startswith("[late result]")
 
-    def test_vanished_deployment_stops_checking(self, fake_fastdeploy, target):
+    def test_not_found_answer_is_retried(self, fake_fastdeploy, target):
+        """A 404 may come from a proxy in front of a restarting FastDeploy."""
         run = make_timed_out_run(target)
-        fake_fastdeploy.statuses = [DeploymentNotFoundError("gone")]
+        fake_fastdeploy.statuses = [
+            DeploymentNotFoundError("gone"), finished_status([result_step(LATE_RESULT)])
+        ]
 
         assert reconcile_timed_out_runs() == []
         run.refresh_from_db()
-        assert run.logs == "[late result] deployment 7 no longer exists"
-        assert run.storage_key == ""
+        assert run.logs == ""
+        assert reconcile_timed_out_runs() == [run.pk]
 
+    def test_records_late_archive_of_a_failed_run(self, fake_fastdeploy, target):
+        run = make_timed_out_run(
+            target, status=BackupRunStatus.FAILED, error_message="Deployment not found"
+        )
+        fake_fastdeploy.statuses = [finished_status([result_step(LATE_RESULT)])]
+
+        assert reconcile_timed_out_runs() == [run.pk]
+        run.refresh_from_db()
+        assert run.status == BackupRunStatus.FAILED
+        assert run.storage_key == LATE_RESULT["key"]
+        assert run.error_message.startswith("Deployment not found Deployment 7 finished later")
+        assert "finished after the run failed" in run.logs
+        assert reconcile_timed_out_runs() == []
+
+    def test_undecodable_result_stops_checking(self, fake_fastdeploy, target):
+        run = make_timed_out_run(target)
+        step = {"name": "result", "state": "success",
+                "message": 'ECHOPORT_RESULT:{"success":true,"size_bytes":' + "9" * 5000 + "}"}
+        fake_fastdeploy.statuses = [finished_status([step])]
+
+        assert reconcile_timed_out_runs() == []
+        run.refresh_from_db()
+        assert run.logs.startswith("[late result]")
         assert reconcile_timed_out_runs() == []
         assert fake_fastdeploy.polled == [7]
 
@@ -243,19 +269,20 @@ class TestReconcileTimedOutRuns:
         assert flaky.logs == ""
         assert fake_fastdeploy.polled == [7, 8]
 
-    def test_only_recent_unreconciled_timeout_runs_with_deployment(self, fake_fastdeploy, target):
+    def test_only_recent_unreconciled_runs_with_deployment(self, fake_fastdeploy, target):
         too_old = make_timed_out_run(target, age=WINDOW + 60)
         no_deployment = make_timed_out_run(target, deployment_id=None)
         already_has_key = make_timed_out_run(target, storage_key="late-target/x.tar.gz")
-        failed = make_timed_out_run(target, status=BackupRunStatus.FAILED)
+        failed = make_timed_out_run(target, status=BackupRunStatus.FAILED, logs="[backup] (failure)")
         succeeded = make_timed_out_run(target, status=BackupRunStatus.SUCCESS)
         fake_fastdeploy.statuses = [finished_status([result_step(LATE_RESULT)])]
 
         assert reconcile_timed_out_runs() == []
         assert fake_fastdeploy.polled == []
         for run in (too_old, no_deployment, already_has_key, failed, succeeded):
+            logs = run.logs
             run.refresh_from_db()
-            assert run.logs == ""
+            assert run.logs == logs
 
     def test_does_not_overwrite_run_changed_meanwhile(self, fake_fastdeploy, target):
         run = make_timed_out_run(target)
@@ -307,7 +334,7 @@ class TestSchedulerIntegration:
         with pytest.raises(SystemExit):
             Command().handle(dry_run=False)
         mock_reconcile.assert_called_once()
-        assert "Recorded late archives for 1 timed-out backup run(s) [5]" in capsys.readouterr().out
+        assert "Recorded late archives for 1 timed-out or failed backup run(s) [5]" in capsys.readouterr().out
 
     @patch("backups.management.commands.run_scheduled_backups.reconcile_timed_out_runs")
     def test_dry_run_and_reap_only_do_not_reconcile(self, mock_reconcile, target):

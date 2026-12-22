@@ -14,10 +14,10 @@ pending/running by a killed process (older than the target timeout plus
 ECHOPORT_STALE_RUN_GRACE_SECONDS) are marked as timed out so they stop
 blocking their target. --reap-only does just that and exits.
 
-Every non-dry-run, non-reap-only pass then checks recently timed-out backup
-runs for a late result: FastDeploy cannot cancel a deployment, so one that
-finishes after its run timed out may still upload an archive. That archive's
-storage key is recorded on the (still timed-out) run.
+Every non-dry-run, non-reap-only pass then checks recently timed-out or failed
+backup runs for a late result: FastDeploy cannot cancel a deployment, so one
+that finishes after its run ended may still upload an archive. That archive's
+storage key is recorded on the run, which keeps its status.
 
 A scheduled backup FastDeploy did not accept (e.g. its runner was busy) is
 tried again on the following passes, for START_RETRY_WINDOW after the first
@@ -180,12 +180,12 @@ class Command(BaseCommand):
             )
 
     def _reconcile_late_results(self) -> None:
-        """Record archives uploaded by deployments that finished after their run timed out."""
+        """Record archives uploaded by deployments that finished after their run ended."""
         recorded = reconcile_timed_out_runs()
         if recorded:
             self.stdout.write(
                 self.style.WARNING(
-                    f"Recorded late archives for {len(recorded)} timed-out backup run(s) {recorded}"
+                    f"Recorded late archives for {len(recorded)} timed-out or failed backup run(s) {recorded}"
                 )
             )
 

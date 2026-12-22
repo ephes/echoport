@@ -9,7 +9,6 @@ errors when mixing async code with ORM operations.
 
 import logging
 import re
-import time
 from datetime import datetime, timedelta, timezone as dt_timezone
 
 from django.conf import settings
@@ -22,8 +21,8 @@ from .fastdeploy_client import (
     DeploymentStartError,
     EndpointConfigError,
     FastDeployClient,
-    FastDeployError,
     get_fastdeploy_config,
+    wait_for_deployment,
 )
 from .minio_client import _is_clean_key
 from .models import BackupRun, BackupRunStatus, BackupTarget, BackupTrigger
@@ -223,31 +222,15 @@ def start_backup(
                 _mark_run_failed(run, str(e))
                 raise BackupError(f"Failed to start backup deployment: {e}") from e
 
-            # Poll for completion
-            poll_interval = getattr(settings, "FASTDEPLOY_POLL_INTERVAL", 5)
             timeout = target.timeout_seconds
-            elapsed = 0
-
-            while elapsed < timeout:
-                time.sleep(poll_interval)
-                elapsed += poll_interval
-
-                try:
-                    status = client.get_deployment_status(deployment_id)
-                except DeploymentNotFoundError:
-                    logger.error(f"Deployment {deployment_id} disappeared")
-                    _mark_run_failed(run, "Deployment not found")
-                    raise BackupError("Deployment disappeared during execution")
-                except FastDeployError as e:
-                    logger.warning(f"Error polling deployment status: {e}")
-                    continue  # Retry on transient errors
-
-                if status.is_finished:
-                    return _handle_deployment_finished(run, status, client)
-
-                logger.debug(
-                    f"Backup {run.id} still running (elapsed: {elapsed}s, timeout: {timeout}s)"
-                )
+            try:
+                status = wait_for_deployment(client, deployment_id, timeout)
+            except DeploymentNotFoundError:
+                logger.error(f"Deployment {deployment_id} disappeared")
+                _mark_run_failed(run, "Deployment not found")
+                raise BackupError("Deployment disappeared during execution")
+            if status is not None:
+                return _handle_deployment_finished(run, status, client)
 
             # Timeout reached
             logger.error(f"Backup {run.id} timed out after {timeout}s")
@@ -455,6 +438,8 @@ DEFAULT_LATE_RESULT_WINDOW_SECONDS = 24 * 60 * 60
 
 LATE_RESULT_LOG_HEADER = "[late result]"
 
+LATE_RESULT_STATUSES = [BackupRunStatus.TIMEOUT, BackupRunStatus.FAILED]
+
 
 def get_late_result_window_seconds() -> int:
     """How long (seconds) after it started a timed-out run is checked for a late result."""
@@ -474,22 +459,22 @@ def get_late_result_window_seconds() -> int:
 
 def reconcile_timed_out_runs(now=None) -> list[int]:
     """
-    Collect the late outcome of backup runs that timed out.
+    Collect the late outcome of backup runs that ended before their deployment.
 
     FastDeploy has no cancel API, so a deployment keeps running after its
     run was marked TIMEOUT (by the polling engine or by the stale run
-    reaper). If it later succeeds, it has uploaded an archive that no run
-    references. This looks up recent TIMEOUT runs that still have a
-    deployment id and no collected outcome (empty ``logs``), and once the
-    deployment has finished:
+    reaper) or FAILED (tracking broke off). If it later succeeds, it has
+    uploaded an archive that no run references. This looks up recent TIMEOUT
+    and FAILED runs that still have a deployment id and no collected outcome
+    (empty ``logs``), and once the deployment has finished:
 
     - stores its step logs (prefixed with ``[late result]``) so the run is
       not checked again, and
     - records usable upload evidence and notes invalid receipt fields.
       Only an uncontradicted success with a usable key counts as an upload.
 
-    The run stays TIMEOUT. Deployments that are still running, or that
-    cannot be polled right now, are retried on the next call until the run
+    The run keeps its status. Deployments that are still running, or that
+    cannot be found or polled right now, are retried on the next call until the run
     is older than ``ECHOPORT_LATE_RESULT_WINDOW_SECONDS``.
 
     Returns the ids of runs that got a late archive recorded.
@@ -498,7 +483,7 @@ def reconcile_timed_out_runs(now=None) -> list[int]:
     cutoff = now - timedelta(seconds=get_late_result_window_seconds())
     candidates = (
         BackupRun.objects.filter(
-            status=BackupRunStatus.TIMEOUT,
+            status__in=LATE_RESULT_STATUSES,
             fastdeploy_deployment_id__isnull=False,
             storage_key="",
             logs="",
@@ -519,7 +504,7 @@ def reconcile_timed_out_runs(now=None) -> list[int]:
 
 
 def _reconcile_timed_out_run(run: BackupRun) -> bool:
-    """Collect one timed-out run's late outcome. Returns True if an archive was recorded."""
+    """Collect one ended run's late outcome. Returns True if an archive was recorded."""
     target = run.target
     deployment_id = run.fastdeploy_deployment_id
     assert deployment_id is not None
@@ -536,19 +521,20 @@ def _reconcile_timed_out_run(run: BackupRun) -> bool:
         try:
             status = client.get_deployment_status(deployment_id)
         except DeploymentNotFoundError:
-            # Nothing left to collect; stop checking this run.
-            _store_late_outcome(
-                run,
-                {"logs": f"{LATE_RESULT_LOG_HEADER} deployment {deployment_id} no longer exists"},
-            )
+            # Possibly a proxy's answer; the window ends the retries.
             return False
         if not status.is_finished:
             return False
         # Any reported upload counts, even if a later step (e.g. cleanup)
         # failed: the archive exists either way and must not stay orphaned.
-        result = client.parse_echoport_result(status.steps)
+        try:
+            result = client.parse_echoport_result(status.steps)
+        except (ValueError, RecursionError):
+            logger.warning("Cannot decode backup result for run %s", run.pk)
+            result = None
 
-    logs = f"{LATE_RESULT_LOG_HEADER} deployment {deployment_id} finished after the run timed out"
+    ended = "timed out" if run.status == BackupRunStatus.TIMEOUT else "failed"
+    logs = f"{LATE_RESULT_LOG_HEADER} deployment {deployment_id} finished after the run {ended}"
     step_logs = _collect_step_logs(status.steps)
     if step_logs:
         logs = f"{logs}\n{step_logs}"
@@ -576,18 +562,18 @@ def _reconcile_timed_out_run(run: BackupRun) -> bool:
     stored = _store_late_outcome(run, values)
     if stored and archived:
         logger.warning(
-            f"Backup run {run.pk} for target '{target.name}' timed out, but deployment "
+            f"Backup run {run.pk} for target '{target.name}' {ended}, but deployment "
             f"{deployment_id} later uploaded {values['storage_key']}; recorded it on the run"
         )
     return stored and archived
 
 
 def _store_late_outcome(run: BackupRun, values: dict) -> bool:
-    """Write ``values`` only while the run is still an unreconciled TIMEOUT run."""
+    """Write ``values`` only while the run is still unreconciled."""
     return bool(
         BackupRun.objects.filter(
             pk=run.pk,
-            status=BackupRunStatus.TIMEOUT,
+            status=run.status,
             storage_key="",
             logs="",
         ).update(**values)

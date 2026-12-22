@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -63,7 +64,8 @@ class FakeFastDeploy:
     status responses. Each entry is a DeploymentStatus to return or an
     exception to raise; once the sequence is exhausted the last entry is
     repeated (an empty sequence means "still running"). Result parsing
-    uses the real ECHOPORT_RESULT parser.
+    uses the real ECHOPORT_RESULT parser. ``clock`` is the time the engines
+    see: sleeping advances it, and so does every poll by ``poll_seconds``.
     """
 
     def __init__(self):
@@ -74,7 +76,13 @@ class FakeFastDeploy:
         self.started: list[tuple[str, dict]] = []
         self.polled: list[int] = []
         self.sleeps: list[float] = []
+        self.clock = 0.0
+        self.poll_seconds = 0.0
         self.exited = 0
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.clock += seconds
 
     # Used in place of the FastDeployClient class: "constructing" returns self.
     def __call__(self, base_url=None, service_token=None, timeout=30.0):
@@ -95,6 +103,7 @@ class FakeFastDeploy:
 
     def get_deployment_status(self, deployment_id):
         self.polled.append(deployment_id)
+        self.clock += self.poll_seconds
         if not self.statuses:
             response = running_status(deployment_id)
         elif len(self.statuses) == 1:
@@ -114,14 +123,15 @@ class FakeFastDeploy:
 
 @pytest.fixture
 def fake_fastdeploy(monkeypatch, settings):
-    """Replace FastDeployClient and sleeping in both engines with a scripted fake."""
+    """Replace FastDeployClient and the clock of both engines with a scripted fake."""
     fake = FakeFastDeploy()
     settings.FASTDEPLOY_POLL_INTERVAL = 1
     monkeypatch.setattr("backups.backup_engine.FastDeployClient", fake)
     monkeypatch.setattr("backups.restore_engine.FastDeployClient", fake)
-    # Both engines call time.sleep() through the shared time module; record
-    # the requested intervals instead of sleeping.
-    monkeypatch.setattr("backups.backup_engine.time.sleep", fake.sleeps.append)
+    monkeypatch.setattr(
+        "backups.fastdeploy_client.time",
+        SimpleNamespace(sleep=fake.sleep, monotonic=lambda: fake.clock),
+    )
     return fake
 
 

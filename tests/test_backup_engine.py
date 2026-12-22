@@ -18,6 +18,7 @@ from backups.backup_engine import (
     start_backup,
 )
 from backups.fastdeploy_client import (
+    MAX_NOT_FOUND_ANSWERS,
     DeploymentNotFoundError,
     DeploymentStartError,
     FastDeployError,
@@ -31,7 +32,7 @@ from backups.models import (
     RestoreRunStatus,
 )
 from backups.restore_engine import reserve_restore
-from tests.conftest import finished_status, result_step
+from tests.conftest import finished_status, result_step, running_status
 
 
 @pytest.fixture
@@ -315,7 +316,20 @@ class TestStartBackupFailures:
         assert "HTTP 500" in run.error_message
         assert fake_fastdeploy.polled == []
 
+    def test_single_not_found_answers_are_retried(self, short_target, fake_fastdeploy):
+        short_target.timeout_seconds = 600
+        short_target.save()
+        gone = [DeploymentNotFoundError("gone")] * (MAX_NOT_FOUND_ANSWERS - 1)
+        fake_fastdeploy.statuses = [
+            *gone, FastDeployError("HTTP 502"), *gone, running_status(), *gone,
+            finished_status([result_step(BACKUP_RESULT)]),
+        ]
+
+        assert start_backup(short_target).status == BackupRunStatus.SUCCESS
+
     def test_deployment_disappearing_marks_failed(self, short_target, fake_fastdeploy):
+        short_target.timeout_seconds = 600
+        short_target.save()
         fake_fastdeploy.statuses = [DeploymentNotFoundError("gone")]
 
         with pytest.raises(BackupError, match="disappeared"):
@@ -334,6 +348,16 @@ class TestStartBackupFailures:
         assert run.error_message == "Backup timed out after 3 seconds"
         assert run.finished_at is not None
         assert fake_fastdeploy.sleeps == [1, 1, 1]
+
+    def test_slow_answers_count_towards_the_timeout(self, short_target, fake_fastdeploy):
+        fake_fastdeploy.poll_seconds = 30
+        fake_fastdeploy.statuses = [FastDeployError("read timed out")]
+
+        with pytest.raises(BackupTimeoutError):
+            start_backup(short_target)
+
+        assert BackupRun.objects.get().status == BackupRunStatus.TIMEOUT
+        assert len(fake_fastdeploy.polled) == 1
 
     def test_endpoint_config_error_marks_failed(self, short_target, fake_fastdeploy):
         BackupTarget.objects.filter(pk=short_target.pk).update(fastdeploy_endpoint_key="gone")

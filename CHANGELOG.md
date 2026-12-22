@@ -7,6 +7,16 @@
   following scheduler passes try it again for up to an hour. See
   [Refused starts](README.md#refused-starts).
 
+- One wrong answer from FastDeploy (a 404 or a page that is not JSON) no
+  longer ends the tracking of a running backup or restore. Late archives are
+  now also recorded on failed runs whose tracking broke off. A start whose
+  answer was lost says "outcome unknown". See
+  [Tracking a deployment](README.md#tracking-a-deployment).
+
+- `timeout_seconds` now includes the time spent waiting for FastDeploy's
+  answers. A FastDeploy that accepted connections without answering could
+  hold the scheduler for seven times the limit.
+
 - Keep reported archive details when a deployment step fails after upload.
   The run page now shows the location on failed and timed-out runs without
   enabling restore.

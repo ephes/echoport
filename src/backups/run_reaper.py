@@ -10,7 +10,7 @@ constraints then block every later backup or restore of that target.
 The reaper marks such runs as TIMEOUT once they are older than the target's
 ``timeout_seconds`` plus a grace period (``ECHOPORT_STALE_RUN_GRACE_SECONDS``).
 A live engine stops polling after ``timeout_seconds``, so the grace only has
-to cover poll request latency and thread start-up delay.
+to cover one last poll request and thread start-up delay.
 
 The engines write their final state through ``save_if_still_active`` so a
 run that was reaped can never flip back to success (or failure) if the

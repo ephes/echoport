@@ -10,6 +10,7 @@ import pytest
 from django.db import OperationalError, connection, transaction
 
 from backups.fastdeploy_client import (
+    MAX_NOT_FOUND_ANSWERS,
     DeploymentNotFoundError,
     DeploymentStartError,
     FastDeployError,
@@ -30,7 +31,7 @@ from backups.restore_engine import (
     _handle_deployment_finished,
     start_restore,
 )
-from tests.conftest import finished_status, result_step
+from tests.conftest import finished_status, result_step, running_status
 
 CHECKSUM = "a" * 64
 
@@ -349,7 +350,20 @@ class TestStartRestoreFailures:
         assert run.finished_at is not None
         assert fake_fastdeploy.polled == []
 
+    def test_single_not_found_answers_are_retried(self, backup_run, fake_fastdeploy):
+        backup_run.target.timeout_seconds = 600
+        backup_run.target.save()
+        gone = [DeploymentNotFoundError("gone")] * (MAX_NOT_FOUND_ANSWERS - 1)
+        fake_fastdeploy.statuses = [
+            *gone, FastDeployError("HTTP 502"), *gone, running_status(), *gone,
+            finished_status(SUCCESS_STEPS),
+        ]
+
+        assert start_restore(backup_run).status == RestoreRunStatus.SUCCESS
+
     def test_deployment_disappearing_marks_failed(self, backup_run, fake_fastdeploy):
+        backup_run.target.timeout_seconds = 600
+        backup_run.target.save()
         fake_fastdeploy.statuses = [DeploymentNotFoundError("gone")]
 
         with pytest.raises(RestoreError, match="disappeared"):
@@ -371,6 +385,16 @@ class TestStartRestoreFailures:
         assert run.finished_at is not None
         assert fake_fastdeploy.sleeps == [1, 1, 1]
         assert len(fake_fastdeploy.polled) == 3
+
+    def test_slow_answers_count_towards_the_timeout(self, backup_run, fake_fastdeploy):
+        fake_fastdeploy.poll_seconds = 30
+        fake_fastdeploy.statuses = [FastDeployError("read timed out")]
+
+        with pytest.raises(RestoreTimeoutError):
+            start_restore(backup_run)
+
+        assert RestoreRun.objects.get().status == RestoreRunStatus.TIMEOUT
+        assert len(fake_fastdeploy.polled) == 1
 
     def test_endpoint_config_error_marks_failed(self, target, backup_run, fake_fastdeploy):
         # Bypass model validation to simulate settings drift after the target was saved.
