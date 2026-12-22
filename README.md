@@ -233,7 +233,8 @@ inspection). The restore run records `destination`, `scratch_path` and the
 runner's `verification` (plus whether the copy was `kept` or `cleaned`, also
 for a failed run); it is `success` only when the runner confirms a scratch
 restore with a passed verification at `<dir>/.restore-scratch-<stamp>-<this
-restore's id>`, where `<dir>` is the directory of the target's `db_path`
+restore's id>`, where `<dir>` is the directory of the `db_path` recorded with
+the backup, or of the target's own for older runs and service-owned targets
 (the runner's root for the supported targets; a service-owned target with an
 empty `db_path` leaves the paths to its runner and the runner's guard key),
 and the requested outcome. The runner must report both top-level JSON
@@ -274,7 +275,8 @@ as a backup fails at its database path check before any service stop (defence
 in depth for path-driven runners only: a service-owned runner decides its own
 paths and services and may ignore those fields, so for service-owned targets
 the capability gate is what keeps a scratch request away from an old runner).
-A path-driven target needs a `db_path`; for a service-owned target (empty
+A path-driven target needs a `db_path` in the backup's record (older runs: in
+the target); for a service-owned target (empty
 `db_path`) the runner uses its own database path. The
 runners that support it (ops-library `echoport_backup`,
 `_restore_scratch.py.j2`) restore through the guard's `--restore-scratch` key,

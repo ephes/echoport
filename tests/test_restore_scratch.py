@@ -218,6 +218,27 @@ class TestScratchRestore:
         })
         assert "outside the target's root" in problem
 
+    @pytest.mark.parametrize("current", ["/srv/new/db.sqlite3", ""])
+    def test_moved_database_uses_the_recorded_path(self, target, fake_fastdeploy, current):
+        backup = make_backup(target)
+        BackupRun.objects.filter(pk=backup.pk).update(source=target.backup_source())
+        BackupTarget.objects.filter(pk=target.pk).update(db_path=current)
+        backup = BackupRun.objects.get(pk=backup.pk)
+        answer_scratch(fake_fastdeploy)
+
+        run = start_restore(backup, destination=RestoreDestination.SCRATCH)
+
+        assert run.status == RestoreRunStatus.SUCCESS, run.error_message
+        context = fake_fastdeploy.started[0][1]
+        assert context["ECHOPORT_RESTORE_SCRATCH_DB_PATH"] == "/home/marina/site/db.sqlite3"
+
+    def test_backup_without_a_database_is_refused(self, target, fake_fastdeploy):
+        backup = make_backup(target)
+        BackupRun.objects.filter(pk=backup.pk).update(source={**target.backup_source(), "db_path": ""})
+        with pytest.raises(RestoreError, match="has no db_path"):
+            start_restore(backup, destination=RestoreDestination.SCRATCH)
+        assert fake_fastdeploy.started == []
+
     def test_keep_scratch(self, target, fake_fastdeploy):
         backup = make_backup(target)
         answer_scratch(fake_fastdeploy, kept=True, cleaned=False)

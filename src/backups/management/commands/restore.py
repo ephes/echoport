@@ -93,10 +93,6 @@ class Command(BaseCommand):
         blocked_reason = restore_blocked_reason(target)
         if blocked_reason:
             raise CommandError(blocked_reason)
-        if destination == RestoreDestination.SCRATCH:
-            blocked_reason = scratch_restore_blocked_reason(target)
-            if blocked_reason:
-                raise CommandError(blocked_reason)
 
         try:
             backup_run = BackupRun.objects.get(id=backup_run_id, target=target)
@@ -104,6 +100,11 @@ class Command(BaseCommand):
             raise CommandError(
                 f"Backup run {backup_run_id} not found for target '{target_name}'"
             )
+
+        if destination == RestoreDestination.SCRATCH:
+            blocked_reason = scratch_restore_blocked_reason(target, backup_run)
+            if blocked_reason:
+                raise CommandError(blocked_reason)
 
         if backup_run.status != BackupRunStatus.SUCCESS:
             raise CommandError(

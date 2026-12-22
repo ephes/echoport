@@ -139,7 +139,7 @@ def restore_source_changes(backup_run: BackupRun) -> list[str]:
     return changes
 
 
-def scratch_restore_blocked_reason(target: BackupTarget) -> str | None:
+def scratch_restore_blocked_reason(target: BackupTarget, backup_run: BackupRun | None = None) -> str | None:
     """
     Why no scratch restore may be started for ``target``, or None if one may.
 
@@ -147,12 +147,17 @@ def scratch_restore_blocked_reason(target: BackupTarget) -> str | None:
     the target, and the runner that made the target's newest successful
     backup reported the restore-scratch capability (so a runner rolled back to
     a revision without the action loses it with its next backup).
+
+    The database path that must exist is the one ``backup_run`` would be
+    restored with, or the target's own without a ``backup_run``.
     """
     if not target.scratch_restore_enabled:
         return f"Scratch restores are not enabled for target '{target.name}'"
-    if target.target_mode != BackupTargetMode.SERVICE_OWNED and not target.db_path:
+    db_path = restore_source(backup_run)["db_path"] if backup_run else target.db_path
+    if target.target_mode != BackupTargetMode.SERVICE_OWNED and not db_path:
+        subject = f"Backup run {backup_run.pk}" if backup_run else f"Target '{target.name}'"
         return (
-            f"Target '{target.name}' has no db_path: a scratch restore needs the database path, "
+            f"{subject} has no db_path: a scratch restore needs the database path, "
             f"or a service-owned target whose runner owns its paths"
         )
     newest = (
@@ -198,7 +203,7 @@ def reserve_restore(
             if keep_scratch and destination != RestoreDestination.SCRATCH:
                 raise RestoreError("keep_scratch is only for scratch restores")
             if destination == RestoreDestination.SCRATCH:
-                reason = scratch_restore_blocked_reason(target)
+                reason = scratch_restore_blocked_reason(target, backup)
                 if reason:
                     raise RestoreError(reason)
             if backup.deletion_pending_at:

@@ -102,7 +102,7 @@
     <div class="restore-section">
         <h3>Restore from this Backup</h3>
         <div class="restore-warning">
-            <strong>Warning:</strong> Restoring will overwrite the current database and files for {{ target.name }}.
+            <strong>Warning:</strong> Restoring will overwrite {% if restore_source_changes %}the paths this backup was made from{% else %}the current database and files for {{ target.name }}{% endif %}.
             {% if target.service_name %}The service <code>{{ target.service_name }}</code> will be stopped during restore and restarted afterward.{% endif %}
             This action cannot be undone.
         </div>
