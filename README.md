@@ -62,7 +62,7 @@ Backup target model note:
 - **Dashboard** (`/`): one card per target with the last backup and a "Backup Now" button.
 - **Target page** (`/targets/<id>/`): configuration, the last 50 backups (more rows if [refused starts](#refused-starts) were repeated) and the last 20 restores. Each restore row links to its restore page and to the backup it was restored from, with destination (Live or Scratch), status, start time, duration and who triggered it.
 - **Backup run page** (`/runs/<id>/`): result, logs and the last 20 restores made from that backup. Staff users also see the "Restore Now" action for successful backups of active targets.
-- **Restore page** (`/restores/<id>/`): status (polled while running), source backup, logs and errors.
+- **Restore page** (`/restores/<id>/`): status (polled while running; the page reloads when the restore ends), source backup, logs and errors.
 
 The restore lists are read-only; restores are still started only from a backup run page or with `manage.py restore`.
 

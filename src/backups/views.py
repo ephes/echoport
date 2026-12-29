@@ -13,7 +13,7 @@ from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.db import close_old_connections, transaction
 from django.db.models import Prefetch, Q
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -37,7 +37,6 @@ from .models import (
     BackupStatus,
     BackupTarget,
     BackupTrigger,
-    RestoreDestination,
     RestoreRun,
 )
 
@@ -112,12 +111,7 @@ def dashboard(request):
             None,
         )
 
-    context = {
-        "targets": targets,
-        "status_choices": BackupRunStatus,
-    }
-
-    return render(request, "backups/dashboard.html", context)
+    return render(request, "backups/dashboard.html", {"targets": targets})
 
 
 @login_required
@@ -183,6 +177,7 @@ def trigger_backup(request, target_id):
     """
     target = get_object_or_404(BackupTarget, id=target_id)
     triggered_by = request.user.username
+    refusal = ""
 
     # Runs left active by a killed process would block this target forever.
     reap_all_stale_runs(target=target)
@@ -197,6 +192,7 @@ def trigger_backup(request, target_id):
     # Check if restore is running (don't create run that will fail precondition check)
     elif get_active_restore(target):
         logger.warning(f"Cannot backup while restore is running for target '{target.name}'")
+        refusal = f"A restore of '{target.name}' is running."
     else:
         run = None
         try:
@@ -226,9 +222,16 @@ def trigger_backup(request, target_id):
 
         except Exception as e:
             logger.error(f"Error triggering backup for '{target.name}': {e}")
+            refusal = str(e)
             # If we created the run but thread failed, mark it as failed
             if run:
                 _mark_run_failed(run, f"Failed to start backup thread: {e}")
+
+    if refusal:
+        messages.error(request, f"Backup not started. {refusal}")
+        if request.htmx:
+            # The card cannot show the reason; the reloaded page does.
+            return HttpResponse(headers={"HX-Refresh": "true"})
 
     # Refresh target data for response
     target.last_run = target.get_last_run()
@@ -240,7 +243,7 @@ def trigger_backup(request, target_id):
         return render(
             request,
             "backups/partials/target_card.html",
-            {"target": target, "status_choices": BackupRunStatus},
+            {"target": target},
         )
 
     return redirect("backups:dashboard")
@@ -250,7 +253,7 @@ def trigger_backup(request, target_id):
 def backup_status(request, target_id):
     """
     HTMX endpoint to poll backup status.
-    Returns the updated target card partial.
+    Returns the updated target card partial, which polls while a run is active.
     """
     target = get_object_or_404(BackupTarget, id=target_id)
 
@@ -258,21 +261,7 @@ def backup_status(request, target_id):
     target.last_success = target.get_last_successful_run()
     target.active_run = get_active_run(target)
 
-    # If still running, tell HTMX to continue polling
-    headers = {}
-    if target.active_run:
-        headers["HX-Trigger-After-Swap"] = "continuePolling"
-
-    response = render(
-        request,
-        "backups/partials/target_card.html",
-        {"target": target, "status_choices": BackupRunStatus},
-    )
-
-    for key, value in headers.items():
-        response[key] = value
-
-    return response
+    return render(request, "backups/partials/target_card.html", {"target": target})
 
 
 def _run_restore_in_thread(restore_id: int) -> None:
@@ -388,6 +377,7 @@ def trigger_restore(request, run_id):
 
     except Exception as e:
         logger.error(f"Error triggering restore from backup {run_id}: {e}")
+        messages.error(request, f"Restore not started. {e}")
         # If we created the run but thread failed, mark it as failed
         if restore_run:
             _mark_restore_failed(restore_run, f"Failed to start restore thread: {e}")
@@ -425,23 +415,14 @@ def restore_status(request, restore_id):
         id=restore_id,
     )
 
-    # If still running, tell HTMX to continue polling
-    headers = {}
-    if restore_run.is_active:
-        headers["HX-Trigger-After-Swap"] = "continuePolling"
-    elif restore_run.destination == RestoreDestination.SCRATCH:
-        # The result and any cleanup warning are outside the status partial.
-        headers["HX-Refresh"] = "true"
-
     response = render(
         request,
         "backups/partials/restore_status.html",
         {"restore": restore_run},
     )
-
-    for key, value in headers.items():
-        response[key] = value
-
+    if not restore_run.is_active:
+        # Error, logs, result and any cleanup warning are outside this partial.
+        response["HX-Refresh"] = "true"
     return response
 
 

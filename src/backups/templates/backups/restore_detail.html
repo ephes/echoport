@@ -17,7 +17,7 @@
         <div id="restore-status"
              {% if restore.is_active %}
              hx-get="{% url 'backups:restore_status' restore.id %}"
-             hx-trigger="load delay:2s, continuePolling from:body delay:2s"
+             hx-trigger="every 2s"
              hx-swap="innerHTML"
              {% endif %}>
             {% include "backups/partials/restore_status.html" %}

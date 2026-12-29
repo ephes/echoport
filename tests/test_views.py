@@ -80,6 +80,10 @@ def fake_thread():
         yield thread_cls
 
 
+def _messages(response):
+    return [str(message) for message in response.context["messages"]]
+
+
 def _restore(backup_run, status=RestoreRunStatus.PENDING):
     return RestoreRun.objects.create(
         backup_run=backup_run, target=backup_run.target, status=status
@@ -223,16 +227,20 @@ class TestTriggerBackup:
     def test_running_restore_blocks_backup(self, user_client, backup_run, fake_thread):
         _restore(backup_run, status=RestoreRunStatus.RUNNING)
 
-        user_client.post(reverse("backups:trigger_backup", args=[backup_run.target_id]))
+        url = reverse("backups:trigger_backup", args=[backup_run.target_id])
+        # The card on the dashboard has no place for a reason, so it reloads the page.
+        assert user_client.post(url, headers={"HX-Request": "true"})["HX-Refresh"] == "true"
+        dashboard = user_client.get(reverse("backups:dashboard"))
+        assert _messages(dashboard) == ["Backup not started. A restore of 'view-target' is running."]
 
         assert list(BackupRun.objects.all()) == [backup_run]
         fake_thread.assert_not_called()
 
     def test_scheduling_failure_marks_run_failed(self, user_client, target):
         with patch("backups.views.transaction.on_commit", side_effect=RuntimeError("no hook")):
-            response = user_client.post(reverse("backups:trigger_backup", args=[target.id]))
+            response = user_client.post(reverse("backups:trigger_backup", args=[target.id]), follow=True)
 
-        assert response.status_code == 302
+        assert _messages(response) == ["Backup not started. no hook"]
         run = BackupRun.objects.get()
         assert run.status == BackupRunStatus.FAILED
         assert "Failed to start backup thread: no hook" in run.error_message
@@ -246,13 +254,13 @@ class TestBackupStatus:
         response = user_client.get(reverse("backups:backup_status", args=[target.id]))
 
         assert response.status_code == 200
-        assert response["HX-Trigger-After-Swap"] == "continuePolling"
+        assert 'hx-trigger="every 2s"' in response.content.decode()
 
     def test_idle_target_stops_polling(self, user_client, backup_run):
         response = user_client.get(reverse("backups:backup_status", args=[backup_run.target_id]))
 
         assert response.status_code == 200
-        assert "HX-Trigger-After-Swap" not in response
+        assert "hx-trigger" not in response.content.decode()
         assert response.context["target"].last_success == backup_run
 
 
@@ -406,6 +414,18 @@ class TestTriggerRestore:
         assert restore.status == RestoreRunStatus.FAILED
         assert "Failed to start restore thread: no hook" in restore.error_message
 
+    def test_refused_reservation_is_explained(self, staff_client, backup_run, fake_thread):
+        """Nothing on the run page itself shows this reason."""
+        BackupRun.objects.filter(pk=backup_run.pk).update(storage_key="")
+
+        response = staff_client.post(
+            reverse("backups:trigger_restore", args=[backup_run.id]), follow=True
+        )
+
+        assert _messages(response) == ["Restore not started. Backup has missing storage coordinates"]
+        assert RestoreRun.objects.count() == 0
+        fake_thread.assert_not_called()
+
 
 @pytest.mark.django_db
 class TestRestoreDetailAndStatus:
@@ -442,21 +462,28 @@ class TestRestoreDetailAndStatus:
     def test_active_restore_keeps_polling(self, user_client, backup_run):
         restore = _restore(backup_run, status=RestoreRunStatus.RUNNING)
 
+        page = user_client.get(reverse("backups:restore_detail", args=[restore.id])).content.decode()
         response = user_client.get(reverse("backups:restore_status", args=[restore.id]))
 
+        # A plain interval goes on after a failed poll, unlike a poll that the
+        # previous answer has to ask for.
+        assert 'hx-trigger="every 2s"' in page
         assert response.status_code == 200
-        assert response["HX-Trigger-After-Swap"] == "continuePolling"
+        assert "HX-Refresh" not in response
 
     @pytest.mark.parametrize(
         "status", [RestoreRunStatus.SUCCESS, RestoreRunStatus.FAILED, RestoreRunStatus.TIMEOUT]
     )
-    def test_finished_restore_stops_polling(self, user_client, backup_run, status):
+    def test_finished_restore_reloads_the_page_and_stops_polling(self, user_client, backup_run, status):
         restore = _restore(backup_run, status=status)
 
         response = user_client.get(reverse("backups:restore_status", args=[restore.id]))
+        page = user_client.get(reverse("backups:restore_detail", args=[restore.id])).content.decode()
 
+        # Error, logs and result are outside the polled status badge.
         assert response.status_code == 200
-        assert "HX-Trigger-After-Swap" not in response
+        assert response["HX-Refresh"] == "true"
+        assert "hx-trigger" not in page
 
 
 # ---------------------------------------------------------------------------

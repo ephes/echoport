@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The restore page reloads when a live restore ends and then shows its error,
+  logs and result; before, only the status changed ("Failed" without a reason).
+  It also keeps polling after a request that failed.
+
+- "Backup Now" and "Restore Now" say why nothing was started when a restore of
+  the target is running or the reservation is refused.
+
 - Django 6.0.11 and sqlparse 0.6.1: security and bug fix releases. The suite
   also passes on Python 3.15.3, which production runs.
 
