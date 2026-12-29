@@ -175,7 +175,6 @@ MINIO_ALIASES = env.list("MINIO_ALIASES", default=["minio", "rustfs"])
 FASTDEPLOY_BASE_URL = env("FASTDEPLOY_BASE_URL", default="http://localhost:8000")
 FASTDEPLOY_SERVICE_TOKEN = env("FASTDEPLOY_SERVICE_TOKEN", default="")
 FASTDEPLOY_POLL_INTERVAL = 5  # seconds
-FASTDEPLOY_DEFAULT_TIMEOUT = 600  # seconds (10 minutes)
 
 # A backup/restore run still pending/running this long after its target's
 # timeout_seconds is treated as orphaned by a killed process and reaped

@@ -288,49 +288,8 @@ def delete_prefix(bucket: str, prefix: str, *, alias: str) -> bool:
     return True
 
 
-def object_exists(bucket: str, key: str, *, alias: str) -> bool:
-    """
-    Check if an object exists on the target's store (``mc stat``).
-
-    Args:
-        bucket: The bucket name (e.g., "backups")
-        key: The object key (e.g., "nyxmon/2026-01-28T02-00-00.tar.gz")
-        alias: The mc alias of the target's store (``BackupTarget.storage_alias``,
-            one of MINIO_ALIASES); there is no default, so a check never falls
-            back to MINIO_ALIAS for a target on another store
-
-    Returns:
-        True if the object exists, False otherwise (also for a refused alias)
-    """
-    if not _allowed_alias(alias):
-        return False
-    mc_path = _get_mc_path()
-    object_path = f"{alias}/{bucket}/{key}"
-
-    try:
-        result = subprocess.run(
-            [mc_path, "stat", "--json", object_path],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-
-        # mc stat --json returns 0 if object exists, non-zero otherwise
-        return result.returncode == 0
-
-    except subprocess.TimeoutExpired:
-        logger.error(f"Timeout checking object in MinIO: {object_path}")
-        return False
-    except FileNotFoundError:
-        logger.error(f"mc CLI not found at {mc_path}")
-        return False
-    except Exception as e:
-        logger.error(f"Error checking object in MinIO: {object_path} - {e}")
-        return False
-
-
 def stat_object(bucket: str, key: str, *, alias: str) -> tuple[str, int | None]:
-    """Return file status and size. Unlike object_exists, preserve uncertainty."""
+    """Return ``ok``, ``missing`` or ``unknown`` (any store or mc error), and the size of an ``ok`` file."""
     if not _allowed_alias(alias):
         return "unknown", None
     try:

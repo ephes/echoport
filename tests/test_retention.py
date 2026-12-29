@@ -648,45 +648,6 @@ class TestMinioClient:
         assert result is False
 
     @patch("backups.minio_client.subprocess.run")
-    def test_object_exists_true(self, mock_run):
-        """object_exists should return True when object exists."""
-        from backups.minio_client import object_exists
-
-        mock_run.return_value = MagicMock(returncode=0)
-
-        result = object_exists("backups", "test/backup.tar.gz", alias="rustfs")
-
-        assert result is True
-        assert mock_run.call_args.args[0][-1] == "rustfs/backups/test/backup.tar.gz"
-
-    @patch("backups.minio_client.subprocess.run")
-    def test_object_exists_false(self, mock_run):
-        """object_exists should return False when object doesn't exist."""
-        from backups.minio_client import object_exists
-
-        mock_run.return_value = MagicMock(returncode=1)
-
-        result = object_exists("backups", "test/backup.tar.gz", alias="minio")
-
-        assert result is False
-
-    @patch("backups.minio_client.subprocess.run")
-    def test_object_exists_refuses_unknown_alias(self, mock_run, settings):
-        """object_exists checks only through one of MINIO_ALIASES, never a fallback."""
-        from backups.minio_client import object_exists
-
-        settings.MINIO_ALIAS = "minio"
-        assert object_exists("backups", "test/backup.tar.gz", alias="other") is False
-        mock_run.assert_not_called()
-
-    def test_object_exists_needs_alias(self):
-        """There is no default alias: a target's store must be named."""
-        from backups.minio_client import object_exists
-
-        with pytest.raises(TypeError):
-            object_exists("backups", "test/backup.tar.gz")
-
-    @patch("backups.minio_client.subprocess.run")
     def test_handles_timeout(self, mock_run):
         """Should handle subprocess timeout gracefully."""
         import subprocess
