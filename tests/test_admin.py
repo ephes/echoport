@@ -2,14 +2,19 @@
 Tests for the Django admin configuration.
 """
 
+import re
+from pathlib import Path
+
 import pytest
 from django import forms
 from django.contrib.admin.sites import AdminSite
 from django.contrib.auth.models import User
-from django.test import override_settings
+from django.test import RequestFactory, override_settings
 
 from backups.admin import BackupTargetAdmin, BackupTargetAdminForm
 from backups.models import BackupTarget
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 @pytest.fixture
@@ -25,6 +30,21 @@ def admin_user(db):
 @pytest.mark.django_db
 class TestBackupTargetAdminForm:
     """Tests for the BackupTargetAdminForm."""
+
+    def test_labels_match_the_documented_field_names(self, admin_user):
+        """docs/adding-backup-targets.md names the fields by their admin labels."""
+        table = (ROOT / "docs/adding-backup-targets.md").read_text().split("## Field Reference", 1)[1]
+        documented = re.findall(r"^\| ([^|]+?) \|", table.split("\n## ", 1)[0], re.M)
+        documented = {name for name in documented if not name.startswith(("Field", "---"))}
+        request = RequestFactory().get("/")
+        request.user = admin_user
+        model_admin = BackupTargetAdmin(BackupTarget, AdminSite())
+        labels = {str(field.label) for field in model_admin.get_form(request)().fields.values()}
+        # Shown read-only, so not part of the form
+        labels |= {"Created at", "Updated at"}
+
+        assert "Database path" in documented
+        assert documented <= labels
 
     def test_form_converts_list_to_textarea(self):
         """Valid list should be converted to newline-separated text."""

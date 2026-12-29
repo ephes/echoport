@@ -6,7 +6,7 @@ default:
 
 # Start development server
 dev:
-    cd src/django && uv run python manage.py runserver 0.0.0.0:9000
+    cd src/django && uv run python manage.py runserver 9000
 
 # Start dev server on specific port
 dev-port port="8001":
@@ -22,7 +22,7 @@ test-s3-backends *args:
 
 # Run tests with coverage
 test-cov:
-    uv run pytest --cov=backups --cov-report=html
+    uv run --with pytest-cov pytest --cov=backups --cov-report=html
 
 # Run migrations
 migrate:
@@ -31,6 +31,10 @@ migrate:
 # Create new migrations
 makemigrations:
     cd src/django && uv run python manage.py makemigrations
+
+# Create an admin user for the login
+createsuperuser:
+    cd src/django && uv run python manage.py createsuperuser
 
 # Create development data
 devdata:
@@ -70,7 +74,7 @@ check:
 sync:
     uv sync
 
-# Reset database (delete and recreate)
+# Reset database (delete and recreate, without users: run createsuperuser afterwards)
 reset-db:
     rm -f src/django/db.sqlite3
     just migrate

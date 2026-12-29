@@ -29,6 +29,12 @@ class BackupTargetAdminForm(forms.ModelForm):
     class Meta:
         model = BackupTarget
         fields = "__all__"
+        # As in docs/adding-backup-targets.md and the validation messages
+        labels = {
+            "db_path": "Database path",
+            "fastdeploy_service": "FastDeploy service",
+            "fastdeploy_endpoint_key": "FastDeploy endpoint key",
+        }
         widgets = {
             "service_token": forms.PasswordInput(render_value=True),
         }

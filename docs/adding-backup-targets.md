@@ -10,6 +10,9 @@ Concise operator guide for configuring new backup targets in Django Admin.
    automatically. Leave both unset only for intentionally manual targets.
 4. Save.
 
+`just devdata` creates `nyxmon`, `homelab`, `fastdeploy` and `echoport` as test
+targets. If you ran it, use other names for the examples below.
+
 For remote targets (services on other hosts), see "Adding a Remote Backup Target" below — you cannot just add a BackupTarget in Admin.
 
 Minimal example (SQLite-only, local target):
@@ -302,6 +305,10 @@ FASTDEPLOY_ENDPOINTS = {
 }
 ```
 
+The key `staging` needs no code: set `FASTDEPLOY_STAGING_BASE_URL` and
+`FASTDEPLOY_STAGING_SERVICE_TOKEN` in `.env`. Without them the example
+"Custom FastDeploy endpoint" is rejected with `Unknown endpoint key 'staging'`.
+
 Token lookup order (when `FastDeploy endpoint key` is set):
 1. If `Service token` is set on the target, use that
 2. Else if endpoint has `service_tokens[fastdeploy_service]`, use that
@@ -367,8 +374,9 @@ Adding backup/restore for a service on a remote host requires multiple steps:
    If this fails, fix SSH key access and known_hosts before continuing.
 
 5. **Generate a service token** for the new FastDeploy service:
-   - Via FastDeploy admin UI, or
-   - Via API: `POST /api/service-token {"service": "<service>-backup"}`
+   - On the FastDeploy host: `python commands.py issueservicetoken --service <service>-backup --user <FastDeploy user> --days 90 --origin echoport`, or
+   - Via FastDeploy web UI or API: `POST /service-token {"service": "<service>-backup", "origin": "echoport", "expiration_in_days": 90}`
+     with the login token of a user in FastDeploy's `SERVICE_TOKEN_ADMIN_USERS`. Without `expiration_in_days` the token expires after one day
    - **CRITICAL**: The token MUST be for the correct service name
 
 6. **Add BackupTarget in Echoport Django Admin**:
@@ -380,7 +388,11 @@ Adding backup/restore for a service on a remote host requires multiple steps:
    - `Restore owner`: `user:group` for chown after restore (e.g., `marina:marina`)
    - `Schedule`, retention, timeout as needed
 
-7. **Test the backup** via Echoport UI
+7. **Allow restores** in FastDeploy: add the service, bucket and `<target>/`
+   prefix to its `RESTORE_POLICIES`. Without an entry FastDeploy answers every
+   restore with HTTP 422.
+
+8. **Test the backup** via Echoport UI
 
 ## Common Mistakes When Adding Remote Targets
 

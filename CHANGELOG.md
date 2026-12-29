@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- The README's Quick Start works when followed word for word. It had a
+  placeholder as clone address, no step that creates a login and no address to
+  open. `just createsuperuser` is new. `just dev` listens on 127.0.0.1 only: the
+  address it used to print, `http://0.0.0.0:9000/`, was answered with HTTP 400.
+
+- New in the README: [First backup](README.md#first-backup) with a FastDeploy of
+  your own, the [job a runner gets](README.md#backup-runner-job), and starting
+  the production settings without ops-control.
+
+- `docs/adding-backup-targets.md` names FastDeploy's real address and fields for
+  issuing a service token, and the `RESTORE_POLICIES` that restores need.
+
+- The admin form labels its fields "Database path", "FastDeploy service" and
+  "FastDeploy endpoint key", as the documentation and the error messages do.
+
+- `just test-cov` works again; it needed a plugin that was not installed.
+
 - The target page and the page of an active backup update themselves when the
   backup ends. "Backup in progress" used to stay until a manual reload.
   "Backup Now" on the target page stays there instead of leading to the

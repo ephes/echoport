@@ -6,23 +6,69 @@ Backup orchestration service for homelab deployments. Triggers service-owned bac
 
 ## Quick Start
 
+You need git, [uv](https://docs.astral.sh/uv/getting-started/installation/) and
+[just](https://just.systems/man/en/packages.html). uv downloads Python (3.12 or
+newer) if it finds none.
+
 ```bash
 # Clone and install
-git clone https://github.com/your-repo/echoport.git
+git clone https://github.com/ephes/echoport.git
 cd echoport
 uv sync
 
-# Optional: point FASTDEPLOY_BASE_URL and FASTDEPLOY_SERVICE_TOKEN at a FastDeploy
-# in .env (see "Secrets & Environment"); local settings need nothing else
-$EDITOR .env && chmod 600 .env
-
 # Initialize database
 just migrate
-just devdata  # optional: creates test targets
+just createsuperuser  # asks for the name and password you log in with
+just devdata          # optional: creates test targets
 
 # Run development server
 just dev
 ```
+
+Open <http://localhost:9000/> and log in. The site, the admin (`/admin/`) and
+the commands work without further settings. Backups need a FastDeploy: without
+one, "Backup Now" and `just backup <target>` fail with "Connection refused".
+
+### First backup
+
+Echoport only asks [FastDeploy](https://github.com/ephes/fastdeploy) to run a
+script, the runner, and records its result. To get from the test targets to a
+real backup:
+
+1. Register a service with a runner script in FastDeploy, as in its
+   [deployment guide](https://github.com/ephes/fastdeploy/blob/main/docs/deployment.md#deployment-script-requirements).
+   The name must be the target's `FastDeploy service`: `echoport-backup` for the
+   test target `nyxmon`. The script reads the [job](#backup-runner-job) and
+   reports a [result](#backup-runner-result). Complete runners are in
+   [ops-deploy](https://github.com/ephes/ops-deploy/tree/main/src/ops_deploy/services/_echoport_runner/templates).
+   The runner does the upload: it needs an S3 store with the target's bucket
+   (`backups`) and access to it, for the complete runners an
+   [`mc` alias](#object-store-s3-configuration) of the user the script runs as.
+2. Issue a token for that service, in the FastDeploy checkout, with the name of
+   an existing FastDeploy user:
+
+   ```bash
+   python commands.py issueservicetoken --service echoport-backup --user admin --days 90 --origin echoport
+   ```
+3. Put address and token into the file `.env` in the Echoport checkout, run
+   `chmod 600 .env` and restart `just dev`:
+
+   ```bash
+   FASTDEPLOY_BASE_URL=http://localhost:8000
+   FASTDEPLOY_SERVICE_TOKEN=...
+   ```
+4. The test targets name files that do not exist on your machine. Open `nyxmon` in
+   the admin and set `Database path`, `Backup files` and `Service name` (the
+   systemd unit a restore stops) to something that exists on the host the runner
+   works on. Paths must be under `ECHOPORT_ALLOWED_PATH_PREFIXES`, see
+   [Optional](#optional) settings. `just devdata` sets the test targets back.
+5. Run `just backup nyxmon`, or press "Backup Now" in the dashboard.
+6. Before the first restore, allow it in FastDeploy's `.env` and restart
+   FastDeploy. List the `<target>/` prefix of every target that uses the service:
+
+   ```bash
+   RESTORE_POLICIES='{"echoport-backup":{"bucket":"backups","prefixes":["nyxmon/"]}}'
+   ```
 
 ## Architecture
 
@@ -137,6 +183,8 @@ not run system checks; a deploy's `migrate` step fails on the error. To pause re
 chmod 600 .env  # Restrict .env permissions
 ```
 
+`.env` is read from the root of the checkout.
+
 ## Management Commands
 
 | Command | Description |
@@ -186,6 +234,28 @@ afterwards. The service to stop and the owner always come from the target today.
 Service-owned targets get today's values, because their runners know their own
 paths. Runs from before this record existed do too: for those, set the target
 back to its old name and paths while restoring.
+
+### Backup runner job
+
+FastDeploy starts the runner with `--config <file>`. The file is JSON, and its
+`context.env` object holds the job. All values are strings:
+
+| Variable | Backup | Restore |
+|---|---|---|
+| `ECHOPORT_ACTION` | `backup` | `restore` (or `restore-scratch`, see [Scratch restores](#scratch-restores)) |
+| `ECHOPORT_TARGET` | target name | same |
+| `ECHOPORT_RUN_ID`, `ECHOPORT_RESTORE_ID` | id of the backup run | id of the restore run |
+| `ECHOPORT_DB_PATH` | SQLite database to back up, may be empty | where to restore it |
+| `ECHOPORT_BACKUP_FILES` | other paths to back up, comma-separated, may be empty | where to restore them |
+| `ECHOPORT_BUCKET` | bucket to write to | bucket to read from |
+| `ECHOPORT_KEY_PREFIX` | start of the object key, `<target>/<timestamp>`; the supplied runners add `.tar.gz` | - |
+| `ECHOPORT_TIMESTAMP` | start of the run, `2026-12-29T09-03-31` (UTC) | - |
+| `ECHOPORT_KEY`, `ECHOPORT_CHECKSUM` | - | key and SHA-256 from the backup's result |
+| `ECHOPORT_SERVICE_NAME` | - | systemd unit to stop meanwhile, may be empty |
+| `ECHOPORT_RESTORE_OWNER` | - | `user:group` for the restored files, only if the target names one |
+
+A restore reports `ECHOPORT_RESULT:{"success":true,"file_count":3}` the same way
+as the backup result below (`file_count` is optional), or `false` with an `error`.
 
 ### Backup runner result
 
@@ -545,6 +615,8 @@ in-memory SQLite). Tests marked `django_db(transaction=True)`, such as the
 | **Backup stuck in PENDING** | Check FastDeploy logs, verify `FASTDEPLOY_SERVICE_TOKEN` |
 | **Run stuck pending/running after a restart ("backup already in progress")** | The process polling it was killed. It is reaped as `timeout` once older than the target timeout plus `ECHOPORT_STALE_RUN_GRACE_SECONDS` (the next scheduler pass, or `manage.py run_scheduled_backups --reap-only`, does this without waiting for a due backup). Runs younger than that are left alone |
 | **Timed-out backup run shows a storage key** | Its deployment reported an archive after timeout. Check the error message for confirmation or invalid fields (see "Late results of timed-out and failed backups"). The run stays `timeout`; raise the target's `timeout_seconds` if this happens regularly |
+| **Backups fail with "Connection refused"** | No FastDeploy answers at `FASTDEPLOY_BASE_URL` (default `http://localhost:8000`), see [First backup](#first-backup) |
+| **Restores fail with HTTP 422 "Restores are not configured for this service"** | FastDeploy refuses restores until its `RESTORE_POLICIES` names the service, the bucket and the target's prefix, see [First backup](#first-backup) |
 | **Backups fail with HTTP 401** | The FastDeploy service token expired or is a legacy token FastDeploy no longer accepts. Run `manage.py check_service_tokens` and re-issue the flagged tokens |
 | **Object store (S3) upload failed** | Check `mc alias` configuration and bucket permissions |
 | **Restore blocked** | Restore requires valid checksum. Re-run backup if checksum missing |
@@ -574,6 +646,27 @@ just deploy-one echoport
 ```
 
 See [PRD](specs/2026-01-27_initial_prd.md) for deployment architecture details.
+
+ops-control is private. On another host, put `SECRET_KEY` (for example the output
+of `openssl rand -hex 32`), `ALLOWED_HOSTS` and the two FastDeploy settings into
+`.env` in the checkout and run:
+
+```bash
+uv sync --frozen --no-dev
+cd src/django
+export DJANGO_SETTINGS_MODULE=config.settings.production  # not from .env: manage.py would use the local settings
+uv run --no-dev python manage.py migrate
+uv run --no-dev python manage.py collectstatic --noinput
+uv run --no-dev python manage.py createsuperuser
+uv run --no-dev granian --interface wsgi --host 127.0.0.1 --port 9000 config.wsgi:application
+```
+
+The login needs HTTPS (secure cookies), so put a reverse proxy with TLS in front
+that passes the `Host` header on. `/api/health/` answers without a login and
+names the targets, so do not leave it open to the internet. Two cron jobs, with
+the same settings module, do the rest: `manage.py run_scheduled_backups` every
+five minutes and `manage.py cleanup_old_backups` once a day (it needs `mc`, see
+[Object store (S3) configuration](#object-store-s3-configuration)).
 
 ## Dependency security checks
 
