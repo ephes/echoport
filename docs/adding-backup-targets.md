@@ -170,7 +170,7 @@ returned `error`/`threshold_failed`. The live check itself was not modified.
 
 1. Change the declarative target schedule and the exact named-monitor
    assertion in the same reviewed ops-control change.
-2. Deploy the registration playbook so it applies both values together.
+2. Run the registration so it applies both values together.
 3. Verify the named row reports the new `schedule` and non-null
    `next_scheduled`, then verify Nyxmon is green. Never loosen the exact
    assertion merely to accommodate an unreviewed cadence change.
@@ -337,30 +337,27 @@ There are two types of backup targets:
 
 Adding backup/restore for a service on a remote host requires multiple steps:
 
-1. **Create the backup script template** in ops-library:
-   - Template: `ops-library/roles/echoport_backup/templates/<service>_backup.py.j2`
+1. **Create the backup script template** in ops-deploy:
+   - Template: `src/ops_deploy/services/_echoport_runner/templates/<service>_backup.py.j2`
    - Must handle SSH/SCP/rsync to the remote host
    - Example: `marina_staging_backup.py.j2`
 
-2. **Create the registration playbook** in ops-control:
-   - Playbook: `ops-control/playbooks/register-<service>-backup.yml`
-   - Must configure:
-     - SSH access (user, known_hosts)
-     - mc (MinIO client) alias for the user running the script
-     - Sudoers if needed
-     - Remote hostname (use FQDN, not short names)
+2. **Create the registration** in ops-control: a pyinfra entry
+   `<service>_backup_runner` (configurations in `pyinfra_support/echoport_runners.py`).
+   It must cover:
+   - SSH access (user, known_hosts)
+   - the scoped object-store account and its `mc` alias for the user running the script
+   - sudoers if needed
+   - the remote hostname (use FQDN, not short names)
 
 3. **Register the FastDeploy service**:
    ```bash
    cd ops-control
    just register-one <service>-backup
-   # or use the shortcut if one exists, e.g.:
-   just register-marina-staging-backup
    ```
-   After registration, trigger a FastDeploy service sync so it picks up the new service:
-   ```bash
-   curl -X POST https://deploy.home.xn--wersdrfer-47a.de/services/sync
-   ```
+   This installs the script and syncs FastDeploy's services. Most registrations
+   also issue the service token and write the Echoport target; the tables in
+   ops-control `docs/PYINFRA.md` say which. For those, skip steps 5 and 6.
 
 4. **Verify SSH connectivity** (pre-flight check):
    The backup script runs as the local user (e.g., `deploy`) on macmini and SSHes to the remote host as the configured remote user (e.g., `root`). Test this before proceeding:
@@ -392,9 +389,9 @@ Adding backup/restore for a service on a remote host requires multiple steps:
 | Using wrong service token | Wrong backup script runs (error message format differs) | Generate token for correct service name |
 | Token pasted in wrong field | "Unknown endpoint key 'eyJhbG...'" | Paste in `Service token`, NOT `FastDeploy endpoint key` |
 | Short hostname instead of FQDN | "Cannot resolve db_path" or SSH fails | Use full hostname (e.g., `staging.wersdoerfer.de` not `staging`) |
-| mc alias not configured | "Insufficient permissions" on MinIO upload | Add mc alias setup to registration playbook |
+| mc alias not configured | "Insufficient permissions" on MinIO upload | Add mc alias setup to the registration |
 | Local user lacks SSH access to remote host | "Cannot resolve db_path" | Ensure the local user (e.g., deploy) has an SSH key authorized on the remote host for the configured remote_user (e.g., root) |
-| Missing known_hosts entry | SSH fails with host key error | Add known_hosts setup to registration playbook |
+| Missing known_hosts entry | SSH fails with host key error | Add known_hosts setup to the registration |
 | Backup files entry is a file, not a directory | "backup_files must be directories, not files" | Remote backup scripts require directories; use the parent directory instead |
 
 ## How to Identify Which Script is Running
@@ -423,7 +420,7 @@ Fix: SSH connection to remote host failed. Check: (1) Use FQDN not short hostnam
 - Error: `Failed to backup database: ...` with wrong script
 Fix: Your service token is for the wrong FastDeploy service. Generate a new token for the correct service.
 - Error: `Insufficient permissions` on MinIO upload
-Fix: The user running the backup script needs mc configured. Add mc alias setup to the registration playbook.
+Fix: The user running the backup script needs mc configured. Add mc alias setup to the registration.
 - Error: `backup_files must be directories, not files: ...`
 Fix: Remote backup scripts only support directories. Use the parent directory path instead of individual file paths.
 - Can't delete a target
@@ -432,6 +429,6 @@ Fix: Deletion is blocked to preserve audit history. Set `Status = Disabled` inst
 ## Reference: Existing Remote Backup Implementations
 
 For a complete example of a remote backup setup, see:
-- Playbook: `ops-control/playbooks/register-marina-staging-backup.yml`
-- Script: `ops-library/roles/echoport_backup/templates/marina_staging_backup.py.j2`
+- Registration: `marina_staging_backup_runner` in ops-control
+- Script: `src/ops_deploy/services/_echoport_runner/templates/marina_staging_backup.py.j2` in ops-deploy
 - Docs: `ops-control/docs/marina-staging-backup.md`

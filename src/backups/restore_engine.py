@@ -39,7 +39,7 @@ from .run_reaper import reap_stale, save_if_still_active
 
 ACTIVE_RESTORE_STATUSES = [RestoreRunStatus.PENDING, RestoreRunStatus.RUNNING]
 
-# Restore into a scratch destination (ops-library echoport_backup,
+# Restore into a scratch destination (ops-deploy _echoport_runner,
 # _restore_scratch.py.j2). A runner that does not know the action never
 # restores for it: every runner restores only on the exact action "restore".
 SCRATCH_ACTION = "restore-scratch"

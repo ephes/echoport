@@ -12,10 +12,9 @@ git clone https://github.com/your-repo/echoport.git
 cd echoport
 uv sync
 
-# Configure environment
-cp .env.example .env
-chmod 600 .env
-# Edit .env with your settings
+# Optional: point FASTDEPLOY_BASE_URL and FASTDEPLOY_SERVICE_TOKEN at a FastDeploy
+# in .env (see "Secrets & Environment"); local settings need nothing else
+$EDITOR .env && chmod 600 .env
 
 # Initialize database
 just migrate
@@ -80,7 +79,8 @@ The restore lists are read-only; restores are still started only from a backup r
 
 | Variable | Description |
 |----------|-------------|
-| `DJANGO_SECRET_KEY` | Django secret key |
+| `SECRET_KEY` | Django secret key (production settings only) |
+| `ALLOWED_HOSTS` | Host names the site answers to, comma-separated (production settings only) |
 | `FASTDEPLOY_BASE_URL` | FastDeploy API URL |
 | `FASTDEPLOY_SERVICE_TOKEN` | Token for FastDeploy auth |
 
@@ -90,6 +90,10 @@ The restore lists are read-only; restores are still started only from a backup r
 |----------|-------------|
 | `ECHOPORT_RETENTION_MIN_SUCCESS` | Minimum newest SUCCESS backups retained per target beyond age retention (default: `3`; `0` opts into age-only cleanup) |
 | `ECHOPORT_CACHE_DIR` | Lock file location (default: system temp) |
+| `ECHOPORT_ALLOWED_PATH_PREFIXES` | Directories a target's paths must be under, comma-separated (default: `/home/,/opt/,/var/lib/,/mnt/cryptdata/`) |
+| `FASTDEPLOY_STAGING_BASE_URL`, `FASTDEPLOY_STAGING_SERVICE_TOKEN` | With both set, targets can use the FastDeploy endpoint key `staging` |
+| `MINIO_MC_PATH` | Path of the `mc` client (default: `/usr/local/bin/mc`) |
+| `MINIO_ALIAS` | mc alias new targets get as `storage_alias` (default: `minio`) |
 | `MINIO_ALIASES` | mc aliases a target's `storage_alias` may name, comma-separated (default: `minio,rustfs`; entries are stripped, empty ones dropped); must include `MINIO_ALIAS`, see [Object store (S3) configuration](#object-store-s3-configuration) |
 | `ECHOPORT_STALE_RUN_GRACE_SECONDS` | Grace added to a target's `timeout_seconds` before a still pending/running run is reaped as stale (default: `900`) |
 | `ECHOPORT_LATE_RESULT_WINDOW_SECONDS` | How long after it started a timed-out or failed backup run is checked for a late archive (default: `86400`) |
@@ -278,7 +282,7 @@ the capability gate is what keeps a scratch request away from an old runner).
 A path-driven target needs a `db_path` in the backup's record (older runs: in
 the target); for a service-owned target (empty
 `db_path`) the runner uses its own database path. The
-runners that support it (ops-library `echoport_backup`,
+runners that support it (ops-deploy `_echoport_runner`,
 `_restore_scratch.py.j2`) restore through the guard's `--restore-scratch` key,
 which allows only paths inside the scratch dir. The web UI starts live
 restores only.
@@ -316,7 +320,7 @@ repeating a restore.
 ### Stale runs
 
 Only one backup and one restore can be active (pending/running) per target.
-The process that starts a run also polls it, so a deploy, gunicorn restart,
+The process that starts a run also polls it, so a deploy, web server restart,
 OOM kill or killed cron run can leave a run active forever, which would block
 that target's scheduled backups and UI restores. Echoport therefore reaps a
 run that is still pending/running when it is older than the target's
@@ -375,8 +379,10 @@ already missing objects count as deleted. Never clear intent to retry a restore.
 Unexpected restore references or coordinate drift require manual reconciliation;
 PROTECT remains enforced. Cleanup does not audit or repair retained artifacts. Use `check_backup_objects` for a manual inventory.
 
-A successful run without a storage bucket or key (such as three homepage-media
-runs from February 2026) has nothing cleanup could delete. Cleanup logs
+A successful run without a storage bucket or key has nothing cleanup could
+delete. Only old rows can look like this, such as three homepage-media runs from
+February 2026: until December 2026 a runner's bare `success: true` was enough,
+now a [receipt](#backup-runner-result) without a key fails the run. Cleanup logs
 `Skipping backup <id>: missing storage info (...)` on every run, counts it as
 skipped, keeps the row and does not fail the run for it (dry-run: `Would skip`).
 
@@ -480,9 +486,8 @@ printed or rendered.
 
 Run `just test` (or `.venv/bin/pytest`); `just check` adds lint and type checking.
 Lint uses the ruff version locked in the dev dependencies (`uv run ruff check .`).
-GitHub Actions (`.github/workflows/ci.yml`) runs the same lint, mypy and pytest
-steps on every push and pull request, plus the test suite on PostgreSQL;
-no secrets are needed.
+GitHub Actions (`.github/workflows/ci.yml`, started by hand) runs the same lint,
+mypy and pytest steps, plus the test suite on PostgreSQL; no secrets are needed.
 Tests never contact FastDeploy: the `fake_fastdeploy` fixture in `tests/conftest.py`
 replaces the client in both engines with a scripted fake (deployment id or start
 error, a sequence of statuses or poll errors) and records poll sleeps instead of
@@ -554,7 +559,7 @@ in-memory SQLite). Tests marked `django_db(transaction=True)`, such as the
 
 ## Deployment
 
-Echoport is deployed via the `echoport_deploy` role in [ops-library](https://github.com/your-repo/ops-library).
+Echoport is deployed with pyinfra: ops-deploy holds the deploy (`services/echoport`), ops-control the configuration of the host.
 
 ```bash
 # From ops-control

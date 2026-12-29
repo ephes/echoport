@@ -9,6 +9,10 @@
 - "Backup Now" and "Restore Now" say why nothing was started when a restore of
   the target is running or the reservation is refused.
 
+- README and `docs/adding-backup-targets.md` name the settings production reads
+  (`SECRET_KEY`, `ALLOWED_HOSTS`, the `mc` settings) and the pyinfra
+  registrations that replaced the playbooks.
+
 - Django 6.0.11 and sqlparse 0.6.1: security and bug fix releases. The suite
   also passes on Python 3.15.3, which production runs.
 

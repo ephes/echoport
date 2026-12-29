@@ -3,7 +3,7 @@ Stale run reaping for Echoport.
 
 Backups and restores are polled by the process that started them (a cron
 scheduler run, a CLI command, or a daemon thread inside the web process).
-If that process dies (deploy, gunicorn restart, OOM kill, killed cron run),
+If that process dies (deploy, web server restart, OOM kill, killed cron run),
 its run stays PENDING or RUNNING forever. The one-active-run-per-target
 constraints then block every later backup or restore of that target.
 
