@@ -6,11 +6,14 @@
     --color-border: #e2e8f0;
     --color-text: #1e293b;
     --color-text-muted: #64748b;
-    --color-primary: #3b82f6;
-    --color-primary-hover: #2563eb;
-    --color-success: #22c55e;
-    --color-warning: #f59e0b;
-    --color-error: #ef4444;
+    --color-primary: #1d4ed8;
+    --color-button: #2563eb;
+    --color-button-hover: #1d4ed8;
+    --color-success: #166534;
+    --color-warning: #92400e;
+    --color-error: #b91c1c;
+    --color-danger-button: #dc2626;
+    --color-danger-button-hover: #b91c1c;
     --color-info: #06b6d4;
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
     --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
@@ -28,6 +31,12 @@ body {
     background: var(--color-bg);
     color: var(--color-text);
     line-height: 1.6;
+    /* Long target names and paths wrap instead of widening the page */
+    overflow-wrap: anywhere;
+}
+
+a {
+    color: var(--color-primary);
 }
 
 .container {
@@ -197,6 +206,7 @@ footer {
 /* Status Badges */
 .status-badge {
     display: inline-block;
+    flex: none;
     padding: 0.25rem 0.75rem;
     border-radius: 9999px;
     font-size: 0.75rem;
@@ -237,12 +247,12 @@ footer {
 }
 
 .btn-primary {
-    background: var(--color-primary);
+    background: var(--color-button);
     color: white;
 }
 
 .btn-primary:hover {
-    background: var(--color-primary-hover);
+    background: var(--color-button-hover);
 }
 
 .btn-disabled {
@@ -490,12 +500,12 @@ dd ul {
 
 /* Danger Button */
 .btn-danger {
-    background: var(--color-error);
+    background: var(--color-danger-button);
     color: white;
 }
 
 .btn-danger:hover {
-    background: #dc2626;
+    background: var(--color-danger-button-hover);
 }
 
 /* Secondary Button */
@@ -574,11 +584,10 @@ dd ul {
         --color-border: #334155;
         --color-text: #f1f5f9;
         --color-text-muted: #94a3b8;
-        --color-primary: #60a5fa;
-        --color-primary-hover: #3b82f6;
+        --color-primary: #6aabfb;
         --color-success: #4ade80;
         --color-warning: #fbbf24;
-        --color-error: #f87171;
+        --color-error: #fca5a5;
         --color-info: #22d3ee;
         --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
         --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4);
@@ -591,15 +600,17 @@ dd ul {
     }
 }
 
-/* Messages */
+/* Messages stay in view: the button behind them can be far down the page */
 .messages {
-    margin-bottom: 1rem;
+    position: sticky;
+    top: 0.5rem;
+    z-index: 1;
 }
 
 .message {
     padding: 0.75rem 1rem;
     border-radius: var(--radius);
-    margin-bottom: 0.5rem;
+    margin-bottom: 1rem;
     font-size: 0.875rem;
 }
 
