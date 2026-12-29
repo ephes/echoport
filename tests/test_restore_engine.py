@@ -525,6 +525,43 @@ class TestHandleDeploymentFinished:
         assert run.status == RestoreRunStatus.FAILED
         assert run.error_message == "Restore reported failure"
 
+    @pytest.mark.parametrize("payload, problem", [
+        ({"success": "false", "error": "not restored"}, "success must be true; error contradicts success"),
+        ({"success": "true"}, "success must be true"),
+        ({"success": 1}, "success must be true"),
+        ({"success": True, "error": "not restored"}, "error contradicts success"),
+        *(
+            ({"success": True, "file_count": count}, "file_count must be an integer between 0 and 2147483647")
+            for count in (-1, 2**31, "2", 2.5, True, None)
+        ),
+    ])
+    def test_contradictory_result_is_not_a_success(self, running_restore, payload, problem):
+        status = finished_status([result_step(payload)])
+
+        run = _handle_deployment_finished(running_restore, status, self._client())
+
+        run.refresh_from_db()
+        assert run.status == RestoreRunStatus.FAILED
+        assert run.error_message == f"Restore not confirmed: invalid ECHOPORT_RESULT: {problem}"
+        assert run.files_restored is None
+        assert "ECHOPORT_RESULT" in run.logs
+
+    @pytest.mark.parametrize("extra, files", [
+        ({}, 0),
+        ({"file_count": 0}, 0),
+        # What the supplied runners send: every field, and the error only on failure.
+        ({"bucket": "backups", "key": "t/a.tar.gz", "size_bytes": 9, "checksum_sha256": "a" * 64, "file_count": 3}, 3),
+        ({"error": None, "file_count": 1}, 1),
+        ({"error": "", "file_count": 1}, 1),
+    ])
+    def test_valid_results_stay_a_success(self, running_restore, extra, files):
+        status = finished_status([result_step({"success": True, **extra})])
+
+        run = _handle_deployment_finished(running_restore, status, self._client())
+
+        run.refresh_from_db()
+        assert (run.status, run.files_restored, run.error_message) == (RestoreRunStatus.SUCCESS, files, "")
+
     def test_missing_result_is_failure(self, running_restore):
         status = finished_status([{"name": "restore", "state": "success", "message": "ok"}])
 

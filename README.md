@@ -255,7 +255,10 @@ FastDeploy starts the runner with `--config <file>`. The file is JSON, and its
 | `ECHOPORT_RESTORE_OWNER` | - | `user:group` for the restored files, only if the target names one |
 
 A restore reports `ECHOPORT_RESULT:{"success":true,"file_count":3}` the same way
-as the backup result below (`file_count` is optional), or `false` with an `error`.
+as the backup result below, or `false` with an `error`. `success` and the optional
+`file_count` follow the rules there: a `true` together with an `error`, a `success`
+that is no JSON boolean or an unusable count fails the restore.
+The data may have been written all the same, so check the step logs and the target.
 
 ### Backup runner result
 

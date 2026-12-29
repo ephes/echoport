@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A restore counts as successful only if its runner reports JSON `true` for
+  `success`, no `error` and, if present, a valid `file_count`, as backups already
+  require. A contradictory result (`"false"` as text, or `true` with an error)
+  used to be recorded as success without a message; the restore now fails as
+  "not confirmed". See [Backup runner job](README.md#backup-runner-job).
+
 - The README's Quick Start works when followed word for word. It had a
   placeholder as clone address, no step that creates a login and no address to
   open. `just createsuperuser` is new. `just dev` listens on 127.0.0.1 only: the

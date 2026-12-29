@@ -15,6 +15,7 @@ from django.db import IntegrityError, OperationalError, close_old_connections, c
 from django.utils import timezone
 
 from .fastdeploy_client import (
+    BackupResult,
     DeploymentNotFoundError,
     DeploymentStartError,
     EndpointConfigError,
@@ -472,6 +473,19 @@ def _scratch_result_problem(run: RestoreRun, raw: dict) -> str | None:
     return None
 
 
+def _result_problem(run: RestoreRun, result: BackupResult) -> str | None:
+    """Why a result that claims success does not confirm the restore."""
+    errors = result.contradictions()
+    count = result.file_count
+    if type(count) is not int or not 0 <= count < 2**31:
+        errors.append(f"file_count must be an integer between 0 and {2**31 - 1}")
+    if errors:
+        return "invalid ECHOPORT_RESULT: " + "; ".join(errors)
+    if run.destination == RestoreDestination.SCRATCH:
+        return _scratch_result_problem(run, result.raw)
+    return None
+
+
 def _handle_deployment_finished(
     run: RestoreRun,
     status,
@@ -499,11 +513,11 @@ def _handle_deployment_finished(
         run.verification["location_checked"] = True
 
     if status.is_successful:
-        problem = _scratch_result_problem(run, result.raw) if scratch and result and result.success else None
+        problem = _result_problem(run, result) if result and result.success else None
 
         if result and result.success and problem:
             run.status = RestoreRunStatus.FAILED
-            run.error_message = f"Scratch restore not confirmed: {problem}"
+            run.error_message = f"{'Scratch restore' if scratch else 'Restore'} not confirmed: {problem}"
             logger.error(f"Restore {run.id}: {run.error_message}")
         elif result and result.success:
             run.status = RestoreRunStatus.SUCCESS

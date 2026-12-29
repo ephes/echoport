@@ -213,6 +213,15 @@ class BackupResult:
     # The whole parsed payload, for result fields of other actions (scratch restores).
     raw: dict[str, Any] = field(default_factory=dict)
 
+    def contradictions(self) -> list[str]:
+        """Why ``success`` and ``error`` do not confirm a success; empty if they do."""
+        errors = []
+        if self.success is not True:
+            errors.append("success must be true")
+        if self.error not in (None, ""):
+            errors.append("error contradicts success")
+        return errors
+
 
 class FastDeployClient:
     """

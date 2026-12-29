@@ -274,12 +274,7 @@ def _build_backup_context(target: BackupTarget, run: BackupRun) -> dict:
 def _upload_evidence(bucket: str, result: BackupResult) -> tuple[dict, list[str]]:
     """Validate individual fields without deciding the run's final status."""
     values: dict = {}
-    errors = []
-    if result.success is not True:
-        errors.append("success must be true")
-
-    if result.error not in (None, ""):
-        errors.append("error contradicts success")
+    errors = result.contradictions()
 
     bucket_ok = bool(bucket.strip()) and (
         "bucket" not in result.raw or result.bucket == bucket
