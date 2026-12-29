@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Django 6.0.11 and sqlparse 0.6.1: security and bug fix releases. The suite
+  also passes on Python 3.15.3, which production runs.
+
 - The scheduler reads each target again when its turn comes. A target paused,
   deleted or changed while the same pass was still backing up other targets was
   backed up with its old settings. See
@@ -56,9 +59,9 @@
 
 - granian 2.8.10, the first line with CPython 3.15 wheels: production runs
   Python 3.15.3. granian 2.8 needs `net.ipv4.tcp_migrate_req` only with more
-  than one worker; the unit runs one. Django 6.0.8 stays: it does not list Python 3.15 (Django 6.1.3 is the
-  first that does); the suite passes on 3.15.3, and Django sites on 5.2 and 6.0
-  run on 3.15.2 since November.
+  than one worker; the unit runs one. Django stays on 6.0, which does not list
+  Python 3.15 (Django 6.1.3 is the first that does); the suite passes on
+  3.15.3, and Django sites on 5.2 and 6.0 run on 3.15.2 since November.
 
 - README: artifacts go to an S3-compatible store (RustFS in the homelab since
   MinIO's retirement in November 2026), not to MinIO; the configuration
