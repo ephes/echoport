@@ -542,7 +542,7 @@ def _reconcile_timed_out_run(run: BackupRun) -> bool:
         values.update(evidence)
         message = run.error_message
         key = evidence.get("storage_key")
-        if key and result.success is True and result.error in (None, ""):
+        if key and not result.contradictions():
             archived = True
             message += (
                 f" Deployment {deployment_id} finished later and uploaded "

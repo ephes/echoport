@@ -502,8 +502,9 @@ def _handle_deployment_finished(
     result = client.parse_echoport_result(status.steps) if status.is_successful or scratch else None
     located = bool(scratch and result and not _scratch_location_problem(run, result.raw))
     if result and located:
-        raw = result.raw
-        run.scratch_path = raw["scratch_path"][:512]
+        run.scratch_path = result.raw["scratch_path"][:512]
+        # Differing results leave open what happened to the copy.
+        raw = {} if result.conflicting else result.raw
         verification = raw.get("verification")
         run.verification = dict(verification) if isinstance(verification, dict) else {}
         # Only the top-level flags describe retention.

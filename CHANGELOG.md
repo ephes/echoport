@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A restore or backup whose deployment reports two differing results (success with
+  three files, then a copy error) fails instead of taking the first one. The same
+  result sent twice still counts once. A backup keeps the reported archive
+  details, a scratch restore shows the fate of its copy as unknown.
+
 - A restore counts as successful only if its runner reports JSON `true` for
   `success`, no `error` and, if present, a valid `file_count`, as backups already
   require. A contradictory result (`"false"` as text, or `true` with an error)

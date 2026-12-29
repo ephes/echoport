@@ -189,6 +189,17 @@ class TestReconcileTimedOutRuns:
         assert run.checksum_sha256 == LATE_RESULT["checksum_sha256"]
         assert "rm: busy" in run.logs
 
+    def test_differing_results_do_not_confirm_the_archive(self, fake_fastdeploy, target):
+        run = make_timed_out_run(target)
+        failure = {**LATE_RESULT, "success": False, "error": "disk full"}
+        fake_fastdeploy.statuses = [finished_status([result_step(LATE_RESULT), result_step(failure)])]
+
+        assert reconcile_timed_out_runs() == []
+        run.refresh_from_db()
+        assert run.storage_key == LATE_RESULT["key"]
+        assert "without confirming upload" in run.error_message
+        assert "differing results" in run.error_message
+
     def test_reported_failure_is_not_recorded_as_archive(self, fake_fastdeploy, target):
         run = make_timed_out_run(target)
         failure = {**LATE_RESULT, "success": False, "error": "disk full"}

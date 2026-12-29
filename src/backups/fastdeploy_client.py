@@ -212,14 +212,18 @@ class BackupResult:
     capabilities: list[str] = field(default_factory=list)
     # The whole parsed payload, for result fields of other actions (scratch restores).
     raw: dict[str, Any] = field(default_factory=dict)
+    # The same deployment reported another result with different or unreadable content.
+    conflicting: bool = False
 
     def contradictions(self) -> list[str]:
-        """Why ``success`` and ``error`` do not confirm a success; empty if they do."""
+        """Why the reported results do not confirm a success; empty if they do."""
         errors = []
         if self.success is not True:
             errors.append("success must be true")
         if self.error not in (None, ""):
             errors.append("error contradicts success")
+        if self.conflicting:
+            errors.append("the deployment reported differing results")
         return errors
 
 
@@ -374,37 +378,41 @@ class FastDeployClient:
             steps: List of step dictionaries from deployment status
 
         Returns:
-            BackupResult if found, None otherwise
+            The first readable result, marked ``conflicting`` if the steps hold
+            another one that differs or is unreadable (such as a truncated one).
+            None without a readable result.
         """
-        pattern = r"ECHOPORT_RESULT:(\{.*\})"
+        first: dict[str, Any] | None = None
+        # Compared as sorted JSON: a repeated result counts once, and 1 is not true.
+        contents: set[str | None] = set()
 
-        # Search through all step messages for ECHOPORT_RESULT
         for step in steps:
-            message = step.get("message", "")
-            if not message:
-                continue
-
-            match = re.search(pattern, message)
-            if match:
+            for payload in re.findall(r"ECHOPORT_RESULT:(\{.*\}|\{)", step.get("message") or ""):
                 try:
-                    data = json.loads(match.group(1))
-                    return BackupResult(
-                        success=data.get("success", False),
-                        bucket=data.get("bucket", ""),
-                        key=data.get("key", ""),
-                        size_bytes=data.get("size_bytes", 0),
-                        checksum_sha256=data.get("checksum_sha256", ""),
-                        file_count=data.get("file_count", 0),
-                        error=data.get("error"),
-                        capabilities=_string_list(data.get("capabilities")),
-                        raw=data if isinstance(data, dict) else {},
-                    )
-                except json.JSONDecodeError as e:
+                    data = json.loads(payload)
+                except (ValueError, RecursionError) as e:  # also oversized numbers and nesting
                     logger.error(f"Failed to parse ECHOPORT_RESULT JSON: {e}")
+                    contents.add(None)
                     continue
+                contents.add(json.dumps(data, sort_keys=True))
+                if first is None:
+                    first = data
 
-        logger.warning("No ECHOPORT_RESULT found in step messages")
-        return None
+        if first is None:
+            logger.warning("No ECHOPORT_RESULT found in step messages")
+            return None
+        return BackupResult(
+            success=first.get("success", False),
+            bucket=first.get("bucket", ""),
+            key=first.get("key", ""),
+            size_bytes=first.get("size_bytes", 0),
+            checksum_sha256=first.get("checksum_sha256", ""),
+            file_count=first.get("file_count", 0),
+            error=first.get("error"),
+            capabilities=_string_list(first.get("capabilities")),
+            raw=first,
+            conflicting=len(contents) > 1,
+        )
 
 
 def wait_for_deployment(

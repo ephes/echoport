@@ -399,6 +399,22 @@ class TestStartBackupFailures:
         assert run.error_message == "upload failed"
         assert run.storage_key == ""
 
+    @pytest.mark.parametrize("changes", [{"success": False, "error": "upload failed"}, {"size_bytes": 1}])
+    def test_differing_results_are_not_a_success(self, short_target, fake_fastdeploy, changes):
+        fake_fastdeploy.statuses = [
+            finished_status([result_step(BACKUP_RESULT), result_step({**BACKUP_RESULT, **changes})])
+        ]
+        run = start_backup(short_target)
+        run.refresh_from_db()
+        assert run.status == BackupRunStatus.FAILED
+        assert "differing results" in run.error_message
+        # The archive may exist, so it stays findable.
+        assert run.storage_key == BACKUP_RESULT["key"]
+
+    def test_a_repeated_result_stays_a_success(self, short_target, fake_fastdeploy):
+        fake_fastdeploy.statuses = [finished_status([result_step(BACKUP_RESULT)] * 2)]
+        assert start_backup(short_target).status == BackupRunStatus.SUCCESS
+
     def test_failed_step(self, short_target, fake_fastdeploy):
         fake_fastdeploy.statuses = [
             finished_status([{"name": "dump", "state": "failure", "message": "sqlite busy"}])
@@ -431,6 +447,16 @@ class TestStartBackupFailures:
         assert run.checksum_sha256 == ("" if changes.get("success") is False else "c" * 64)
         assert run.file_count == (None if changes.get("success") is False else 3)
         assert "ECHOPORT_RESULT" in run.logs
+
+    def test_an_unreadable_second_result_keeps_the_evidence_of_the_first(self, short_target, fake_fastdeploy):
+        fake_fastdeploy.statuses = [finished_status([
+            result_step(BACKUP_RESULT),
+            {"name": "result", "state": "failure", "message": 'ECHOPORT_RESULT:{"size_bytes":' + "9" * 5000 + "}"},
+        ])]
+        run = start_backup(short_target)
+        run.refresh_from_db()
+        assert run.status == BackupRunStatus.FAILED
+        assert run.storage_key == BACKUP_RESULT["key"]
 
     def test_unparseable_result_preserves_step_error(self, short_target, fake_fastdeploy):
         fake_fastdeploy.parse_echoport_result = MagicMock(side_effect=RecursionError)

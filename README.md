@@ -257,7 +257,8 @@ FastDeploy starts the runner with `--config <file>`. The file is JSON, and its
 A restore reports `ECHOPORT_RESULT:{"success":true,"file_count":3}` the same way
 as the backup result below, or `false` with an `error`. `success` and the optional
 `file_count` follow the rules there: a `true` together with an `error`, a `success`
-that is no JSON boolean or an unusable count fails the restore.
+that is no JSON boolean or an unusable count fails the restore, and so do two
+differing results from one deployment.
 The data may have been written all the same, so check the step logs and the target.
 
 ### Backup runner result
@@ -272,6 +273,9 @@ A successful deployment also needs a valid receipt for the backup to count:
 
 - Send JSON boolean `true` for `success` with no error. On failure send
   `false` and an `error` message.
+- Report one result per deployment. An identical repetition counts once. Two
+  results that differ, or one that is unreadable next to a readable one, do not
+  confirm a success.
 - Use the reserved run's `ECHOPORT_BUCKET`. Older runners can omit `bucket`.
   If present it must match exactly.
 - Supply a printable `key` (object or media prefix, 1–500 characters and at
@@ -324,8 +328,8 @@ booleans in `ECHOPORT_RESULT`:
 
 The opposite pair fails the restore. The command and restore page show what
 the runner reported, even if a later deployment step failed. Two true flags
-conflict. Two false flags, missing or non-boolean flags and a result for the
-wrong location leave the outcome unknown. A foreign result's verification
+conflict. Two false flags, missing or non-boolean flags, differing results and a
+result for the wrong location leave the outcome unknown. A foreign result's verification
 stays in the logs only. A refusal before deployment creates no copy. A lost
 response to a start request can still mean the runner started. If the command times out or the
 outcome is unknown, check the target for a remaining copy before assuming

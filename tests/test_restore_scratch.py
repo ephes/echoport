@@ -327,6 +327,21 @@ class TestScratchRestore:
         assert run.scratch_path == f"{SCRATCH_DIR}-{run.pk}"
         assert run.scratch_outcome.startswith("kept")
 
+    def test_differing_results_leave_the_outcome_unknown(self, target, fake_fastdeploy):
+        def status(deployment_id):
+            path = f"{SCRATCH_DIR}-{RestoreRun.objects.latest('pk').pk}"
+            return finished_status([
+                *scratch_result(scratch_path=path),
+                *scratch_result(scratch_path=path, kept=True, cleaned=False),
+            ])
+        fake_fastdeploy.get_deployment_status = status
+        run = start_restore(make_backup(target), destination="scratch")
+        run.refresh_from_db()
+        assert run.status == "failed" and "differing results" in run.error_message
+        assert run.scratch_path == f"{SCRATCH_DIR}-{run.pk}"
+        assert "may remain" in run.scratch_outcome
+        assert "ok" not in run.verification
+
     def test_failed_step_with_a_foreign_result(self, target, fake_fastdeploy):
         step = scratch_result(scratch_path="/srv/other/.restore-scratch-20261111T120000Z-1")[0]
         fake_fastdeploy.statuses = [finished_status([{**step, "state": "failure"}])]

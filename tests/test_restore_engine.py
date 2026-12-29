@@ -562,6 +562,37 @@ class TestHandleDeploymentFinished:
         run.refresh_from_db()
         assert (run.status, run.files_restored, run.error_message) == (RestoreRunStatus.SUCCESS, files, "")
 
+    @pytest.mark.parametrize("other", [
+        result_step({"success": False, "error": "copy failed"}),
+        result_step({"success": True, "file_count": 4}),
+        result_step({"success": 1, "file_count": 3}),
+        # Cut off by FastDeploy's message limit.
+        {"name": "result", "state": "success", "message": 'ECHOPORT_RESULT:{"success": false, "error": "cop'},
+    ])
+    @pytest.mark.parametrize("other_first", [False, True])
+    def test_differing_results_are_not_a_success(self, running_restore, other, other_first):
+        steps = [result_step({"success": True, "file_count": 3}), other]
+        status = finished_status(steps[::-1] if other_first else steps)
+
+        run = _handle_deployment_finished(running_restore, status, self._client())
+
+        run.refresh_from_db()
+        assert run.status == RestoreRunStatus.FAILED
+        assert "differing results" in run.error_message or run.error_message == "copy failed"
+        assert run.files_restored is None
+        assert run.logs.count("ECHOPORT_RESULT") == 2
+
+    def test_a_repeated_result_stays_a_success(self, running_restore):
+        status = finished_status([
+            result_step({"success": True, "file_count": 3}),
+            result_step({"file_count": 3, "success": True}),
+        ])
+
+        run = _handle_deployment_finished(running_restore, status, self._client())
+
+        run.refresh_from_db()
+        assert (run.status, run.files_restored, run.error_message) == (RestoreRunStatus.SUCCESS, 3, "")
+
     def test_missing_result_is_failure(self, running_restore):
         status = finished_status([{"name": "restore", "state": "success", "message": "ok"}])
 
