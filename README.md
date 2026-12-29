@@ -494,6 +494,13 @@ error, a sequence of statuses or poll errors) and records poll sleeps instead of
 sleeping. View tests replace `threading.Thread` and capture `on_commit` callbacks,
 so no background backup or restore thread is started.
 
+Several SQLite test runs on one machine do not disturb each other: the autouse
+`own_lock_files` fixture gives every run its own directory for the scheduler and
+cleanup lock files (`ECHOPORT_CACHE_DIR`) instead of the shared files in `/tmp`.
+PostgreSQL runs at the same time each need their own
+`ECHOPORT_TEST_POSTGRES_NAME`. Tests whose result depends on the time of day use
+a fixed time.
+
 The suite runs on SQLite by default. SQLite has no row locks, so the two
 tests that need them (`test_real_lock_contention_fails_existing_run` in
 `tests/test_backup_engine.py` and `tests/test_restore_engine.py`) are skipped

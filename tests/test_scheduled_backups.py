@@ -111,19 +111,21 @@ class TestIsDueForBackup:
 
     def test_not_due_before_scheduled_time(self, scheduled_target):
         """Target is not due if last run was after the most recent scheduled time."""
-        # Create a very recent run (within the last hour)
+        # A run at noon, long after the 02:00 cron time. With the real clock the
+        # test failed whenever 02:00 fell between the run and the check.
+        started = datetime(2026, 12, 21, 12, 0, tzinfo=dt_timezone.utc)
         recent_run = BackupRun.objects.create(
             target=scheduled_target,
             status=BackupRunStatus.SUCCESS,
             trigger=BackupTrigger.SCHEDULED,
             triggered_by="scheduler",
         )
-        recent_run.started_at = timezone.now() - timedelta(minutes=30)
+        recent_run.started_at = started
         recent_run.save()
 
         command = Command()
         # Check at a time shortly after the run
-        check_time = recent_run.started_at + timedelta(minutes=5)
+        check_time = started + timedelta(minutes=5)
 
         # The run is more recent than the last scheduled 2am, so not due
         assert command._is_due_for_backup(scheduled_target, check_time) is False

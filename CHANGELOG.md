@@ -76,6 +76,11 @@
   to compare recent successes with stored archive sizes on demand. Store
   errors stay distinct from confirmed missing objects.
 
+- Test runs in two checkouts at the same time no longer fail at random: they
+  shared the lock files in `/tmp`. Three tests no longer fail at certain times
+  of the night, and the limits of 10 to 60 seconds that a busy machine could
+  exceed are gone from the SQLite suite.
+
 - The object-store integration tests use the `pgsty/minio` image. The former
   `minio/minio` image can no longer be pulled.
 

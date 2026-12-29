@@ -74,7 +74,6 @@ class TestMinioAliasCheck:
             [sys.executable, str(manage), "check"],
             cwd=manage.parent,
             env=env,
-            timeout=60,
             capture_output=True,
             text=True,
         )

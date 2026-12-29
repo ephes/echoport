@@ -4,6 +4,23 @@ from types import SimpleNamespace
 import pytest
 
 
+@pytest.fixture(scope="session")
+def lock_dir(tmp_path_factory):
+    return tmp_path_factory.mktemp("locks")
+
+
+@pytest.fixture(autouse=True)
+def own_lock_files(settings, lock_dir):
+    """
+    Keep the scheduler and cleanup lock files out of /tmp.
+
+    Without ECHOPORT_CACHE_DIR every process on the machine shares them, so
+    test runs in two checkouts found each other's lock and skipped the work
+    under test.
+    """
+    settings.ECHOPORT_CACHE_DIR = str(lock_dir)
+
+
 @pytest.fixture
 def backup_target(db):
     """Create a test backup target."""

@@ -14,6 +14,12 @@ from backups.models import BackupRun, BackupRunStatus, BackupTarget
 from tests.conftest import finished_status, result_step
 
 
+# Ten hours after the daily 02:00 cron time of the targets below. With the real
+# clock, "two hours ago" lies before that cron time early in the day, and the
+# target counts as overdue.
+NOON = datetime(2026, 7, 25, 12, 0, tzinfo=datetime_timezone.utc)
+
+
 @pytest.fixture
 def client():
     return Client()
@@ -182,11 +188,12 @@ class TestHealthEndpoint:
         BackupRun.objects.create(
             target=active_target,
             status=BackupRunStatus.SUCCESS,
-            started_at=timezone.now() - timedelta(hours=1),
-            finished_at=timezone.now() - timedelta(minutes=50),
+            started_at=NOON - timedelta(hours=1),
+            finished_at=NOON - timedelta(minutes=50),
         )
 
-        response = client.get(reverse("backups:health_status"))
+        with patch("backups.views.timezone.now", return_value=NOON):
+            response = client.get(reverse("backups:health_status"))
         data = json.loads(response.content)
 
         assert data["status"] == "healthy"
@@ -256,19 +263,20 @@ class TestHealthEndpoint:
         BackupRun.objects.create(
             target=active_target,
             status=BackupRunStatus.SUCCESS,
-            started_at=timezone.now() - timedelta(hours=2),
-            finished_at=timezone.now() - timedelta(hours=2),
+            started_at=NOON - timedelta(hours=2),
+            finished_at=NOON - timedelta(hours=2),
         )
         # More recent failed backup
         BackupRun.objects.create(
             target=active_target,
             status=BackupRunStatus.FAILED,
-            started_at=timezone.now() - timedelta(hours=1),
-            finished_at=timezone.now() - timedelta(hours=1),
+            started_at=NOON - timedelta(hours=1),
+            finished_at=NOON - timedelta(hours=1),
             error_message="Connection timeout",
         )
 
-        response = client.get(reverse("backups:health_status"))
+        with patch("backups.views.timezone.now", return_value=NOON):
+            response = client.get(reverse("backups:health_status"))
         data = json.loads(response.content)
 
         assert data["status"] == "degraded"
@@ -283,18 +291,19 @@ class TestHealthEndpoint:
         BackupRun.objects.create(
             target=active_target,
             status=BackupRunStatus.SUCCESS,
-            started_at=timezone.now() - timedelta(hours=2),
-            finished_at=timezone.now() - timedelta(hours=2),
+            started_at=NOON - timedelta(hours=2),
+            finished_at=NOON - timedelta(hours=2),
         )
         # More recent timeout
         BackupRun.objects.create(
             target=active_target,
             status=BackupRunStatus.TIMEOUT,
-            started_at=timezone.now() - timedelta(hours=1),
-            finished_at=timezone.now() - timedelta(hours=1),
+            started_at=NOON - timedelta(hours=1),
+            finished_at=NOON - timedelta(hours=1),
         )
 
-        response = client.get(reverse("backups:health_status"))
+        with patch("backups.views.timezone.now", return_value=NOON):
+            response = client.get(reverse("backups:health_status"))
         data = json.loads(response.content)
 
         assert data["status"] == "degraded"
@@ -480,11 +489,12 @@ class TestHealthEndpoint:
         BackupRun.objects.create(
             target=active_target,
             status=BackupRunStatus.SUCCESS,
-            started_at=timezone.now() - timedelta(hours=1),
-            finished_at=timezone.now() - timedelta(minutes=50),
+            started_at=NOON - timedelta(hours=1),
+            finished_at=NOON - timedelta(minutes=50),
         )
 
-        response = client.get(reverse("backups:health_status"))
+        with patch("backups.views.timezone.now", return_value=NOON):
+            response = client.get(reverse("backups:health_status"))
         data = json.loads(response.content)
 
         assert "test-service" in data["targets_by_name"]

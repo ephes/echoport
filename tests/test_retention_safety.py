@@ -51,8 +51,11 @@ def file_sqlite(tmp_path):
     config["NAME"] = str(tmp_path / "coordination.sqlite3")
     connections.databases["default"] = config
     connections["default"] = DatabaseWrapper(config, "default")
-    call_command("migrate", verbosity=0)
     try:
+        # Copy the migrated test database instead of running every migration again.
+        original.ensure_connection()
+        connections["default"].ensure_connection()
+        original.connection.backup(connections["default"].connection)
         yield
     finally:
         connections["default"].close()
@@ -66,8 +69,10 @@ def other_connection(function):
             return function()
         finally:
             connections.close_all()
+    # No time limit: leaving the block waits for the thread anyway, so a limit
+    # would only fail the test on a busy machine.
     with ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(run).result(timeout=10)
+        return pool.submit(run).result()
 
 
 def test_floor_newest_three_with_ties_failures_and_incomplete(point):
@@ -262,7 +267,7 @@ with patch.object(Command, "_delete_storage", side_effect=crash):
     result = subprocess.run([
         sys.executable, "-c", script, connection.settings_dict["NAME"], str(point.pk),
         str(object_file), str(after_object),
-    ], env=env, timeout=15, capture_output=True, text=True)
+    ], env=env, capture_output=True, text=True)
     assert result.returncode == 23, result.stderr
     assert object_file.exists() is not after_object
     point.refresh_from_db()

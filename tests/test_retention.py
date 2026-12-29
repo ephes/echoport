@@ -3,12 +3,14 @@ Tests for backup retention policy enforcement.
 """
 
 from datetime import timedelta
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.utils import timezone
 
 from backups import reservations
+from backups.management.commands import cleanup_old_backups, run_scheduled_backups
 from backups.management.commands.cleanup_old_backups import Command, get_backups_to_delete
 from backups.models import (
     BackupRun,
@@ -525,6 +527,16 @@ class TestCleanupCommand:
 
 class TestFileLocking:
     """Tests for file lock behavior."""
+
+    @pytest.mark.parametrize("command,name", [
+        (cleanup_old_backups, "cleanup.lock"),
+        (run_scheduled_backups, "scheduler.lock"),
+    ])
+    def test_lock_file_path(self, settings, lock_dir, command, name):
+        """Tests use their own directory; without a cache dir the path is in /tmp."""
+        assert command._get_lock_file_path() == lock_dir / name
+        settings.ECHOPORT_CACHE_DIR = ""
+        assert command._get_lock_file_path() == Path(f"/tmp/echoport-{name}")
 
     @patch("backups.management.commands.cleanup_old_backups.fcntl.flock")
     def test_exits_cleanly_when_locked(self, mock_flock, db, capsys):
