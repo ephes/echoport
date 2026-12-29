@@ -192,6 +192,18 @@ def _render_run_detail(request, run, status=200):
     return render(request, "backups/run_detail.html", context, status=status)
 
 
+def _add_card_runs(target):
+    """Read the runs for target_card.html."""
+    target.last_run = target.get_last_run()
+    target.last_success = target.get_last_successful_run()
+    # The run may end between two queries. A last run shown as active counts as
+    # the active one, or the card would show it running and stop polling.
+    if target.last_run and target.last_run.is_active:
+        target.active_run = target.last_run
+    else:
+        target.active_run = get_active_run(target)
+
+
 @htmx_login_required
 def trigger_backup(request, target_id):
     """
@@ -268,9 +280,7 @@ def trigger_backup(request, target_id):
             return HttpResponse(headers={"HX-Refresh": "true"})
 
     # Refresh target data for response
-    target.last_run = target.get_last_run()
-    target.last_success = target.get_last_successful_run()
-    target.active_run = get_active_run(target)
+    _add_card_runs(target)
 
     # Check if this is an HTMX request
     if request.htmx:
@@ -291,9 +301,7 @@ def backup_status(request, target_id):
     """
     target = get_object_or_404(BackupTarget, id=target_id)
 
-    target.last_run = target.get_last_run()
-    target.last_success = target.get_last_successful_run()
-    target.active_run = get_active_run(target)
+    _add_card_runs(target)
 
     return render(request, "backups/partials/target_card.html", {"target": target})
 

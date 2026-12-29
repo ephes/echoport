@@ -8,6 +8,9 @@
   used to be recorded as success without a message; the restore now fails as
   "not confirmed". See [Backup runner job](README.md#backup-runner-job).
 
+- A target card whose backup ended while the card was being built keeps
+  updating. It used to show "Running" until a manual reload.
+
 - The README's Quick Start works when followed word for word. It had a
   placeholder as clone address, no step that creates a login and no address to
   open. `just createsuperuser` is new. `just dev` listens on 127.0.0.1 only: the

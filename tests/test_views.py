@@ -301,6 +301,40 @@ class TestRunStatus:
 
 
 @pytest.mark.django_db
+class TestTargetCard:
+    def _card(self, client, target):
+        return client.get(
+            reverse("backups:backup_status", args=[target.id]), headers={"HX-Request": "true"}
+        ).content.decode()
+
+    def test_run_that_ends_while_the_card_is_built_is_still_polled(self, user_client, target):
+        """A card that shows "Running" must keep asking, or it shows that forever."""
+        run = BackupRun.objects.create(target=target, status=BackupRunStatus.RUNNING)
+        read_last_run = BackupTarget.get_last_run
+
+        def run_ends_after_the_read(self):
+            last_run = read_last_run(self)
+            BackupRun.objects.filter(pk=run.pk).update(status=BackupRunStatus.FAILED)
+            return last_run
+
+        with patch.object(BackupTarget, "get_last_run", run_ends_after_the_read):
+            card = self._card(user_client, target)
+        assert "Backup in progress" in card
+        assert "hx-get" in card
+
+        card = self._card(user_client, target)
+        assert "status-failed" in card
+        assert "hx-get" not in card
+
+    def test_active_run_older_than_the_last_run_is_polled(self, user_client, target):
+        now = timezone.now()
+        BackupRun.objects.create(target=target, status=BackupRunStatus.RUNNING, started_at=now - timedelta(minutes=1))
+        BackupRun.objects.create(target=target, status=BackupRunStatus.FAILED, started_at=now)
+
+        assert "hx-get" in self._card(user_client, target)
+
+
+@pytest.mark.django_db
 class TestPages:
     def test_zero_size_and_duration_are_shown(self, user_client, target):
         now = timezone.now()
