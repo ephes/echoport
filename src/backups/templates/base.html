@@ -19,13 +19,11 @@
     </header>
 
     <main class="container">
-        {% if messages %}
-        <div class="messages">
+        <div class="messages" role="alert">
             {% for message in messages %}
             <div class="message {{ message.tags }}">{{ message }}</div>
             {% endfor %}
         </div>
-        {% endif %}
         {% block content %}{% endblock %}
     </main>
 
@@ -33,6 +31,19 @@
         <p>Echoport Backup System</p>
     </footer>
 
+    <script>
+        // A click that failed must not look as if nothing had been pressed.
+        // Status requests (GET) simply run again.
+        for (const failure of ["htmx:responseError", "htmx:sendError"]) {
+            document.addEventListener(failure, (event) => {
+                if (event.detail.requestConfig.verb !== "post") return;
+                const message = document.createElement("div");
+                message.className = "message error";
+                message.textContent = "Echoport did not confirm the request. Reload the page and check before trying again.";
+                document.querySelector(".messages").replaceChildren(message);
+            });
+        }
+    </script>
     {% block extra_js %}{% endblock %}
 </body>
 </html>

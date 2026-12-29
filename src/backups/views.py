@@ -6,17 +6,17 @@ import logging
 import shlex
 import threading
 from datetime import datetime, timedelta
+from functools import wraps
 
 from croniter import CroniterBadCronError, CroniterBadDateError, croniter
 from django.contrib.admin.views.decorators import staff_member_required
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
-from django.db import close_old_connections, transaction
+from django.db import IntegrityError, close_old_connections, transaction
 from django.db.models import Prefetch, Q
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
-from django.views.decorators.http import require_POST
 
 from django.contrib import messages
 
@@ -47,6 +47,34 @@ BACKUP_HISTORY_LIMIT = 50
 
 # Number of restores listed on the target and backup run pages.
 RESTORE_HISTORY_LIMIT = 20
+
+# Run columns the overview and the health endpoint do not show. They read every
+# run, and the logs are nearly all of the data.
+UNLISTED_RUN_FIELDS = ("logs", "error_message", "source")
+
+
+def htmx_login_required(view):
+    """
+    ``login_required`` for views that htmx requests.
+
+    htmx would follow the redirect and put the login page into the element it
+    updates, so an ended session reloads the whole page instead.
+    """
+    protected = login_required(view)
+
+    @wraps(view)
+    def wrapper(request, *args, **kwargs):
+        if request.htmx and not request.user.is_authenticated:
+            return HttpResponse(headers={"HX-Refresh": "true"})
+        return protected(request, *args, **kwargs)
+
+    return wrapper
+
+
+def _nothing_started(request, view_name, object_id):
+    """Answer a GET of a start URL, where a login that interrupted the click leads."""
+    messages.warning(request, "Nothing was started. Please press the button again.")
+    return redirect(view_name, object_id)
 
 
 def _run_backup_in_thread(run_id: int) -> None:
@@ -90,7 +118,7 @@ def dashboard(request):
     targets = BackupTarget.objects.prefetch_related(
         Prefetch(
             "runs",
-            queryset=BackupRun.objects.order_by("-started_at"),
+            queryset=BackupRun.objects.order_by("-started_at").defer(*UNLISTED_RUN_FIELDS),
         )
     ).all()
 
@@ -164,17 +192,20 @@ def _render_run_detail(request, run, status=200):
     return render(request, "backups/run_detail.html", context, status=status)
 
 
-@login_required
-@require_POST
+@htmx_login_required
 def trigger_backup(request, target_id):
     """
-    Trigger a manual backup for the specified target.
-    Returns immediately with the updated target card; backup runs in background.
+    Trigger a manual backup for the specified target; it runs in background.
+    Returns immediately: the updated card for the dashboard (htmx), otherwise
+    a redirect to the target page.
 
     To avoid UI race conditions, we create a PENDING run record synchronously
     before starting the background thread. This ensures the UI immediately
     shows the backup as running.
     """
+    if request.method != "POST":
+        return _nothing_started(request, "backups:target_detail", target_id)
+
     target = get_object_or_404(BackupTarget, id=target_id)
     triggered_by = request.user.username
     refusal = ""
@@ -220,6 +251,9 @@ def trigger_backup(request, target_id):
 
             transaction.on_commit(start_thread)
 
+        except IntegrityError:
+            # Another request (a double click) started one since the check above.
+            logger.warning(f"Concurrent backup attempt blocked for target '{target.name}'")
         except Exception as e:
             logger.error(f"Error triggering backup for '{target.name}': {e}")
             refusal = str(e)
@@ -246,10 +280,10 @@ def trigger_backup(request, target_id):
             {"target": target},
         )
 
-    return redirect("backups:dashboard")
+    return redirect("backups:target_detail", target_id=target.id)
 
 
-@login_required
+@htmx_login_required
 def backup_status(request, target_id):
     """
     HTMX endpoint to poll backup status.
@@ -262,6 +296,18 @@ def backup_status(request, target_id):
     target.active_run = get_active_run(target)
 
     return render(request, "backups/partials/target_card.html", {"target": target})
+
+
+@htmx_login_required
+def run_status(request, run_id):
+    """
+    HTMX endpoint the target and run pages poll while a backup is active.
+    Reloads the page once the backup has ended.
+    """
+    run = get_object_or_404(BackupRun.objects.only("status"), id=run_id)
+    if run.is_active:
+        return HttpResponse(status=204)
+    return HttpResponse(headers={"HX-Refresh": "true"})
 
 
 def _run_restore_in_thread(restore_id: int) -> None:
@@ -295,7 +341,6 @@ def _run_restore_in_thread(restore_id: int) -> None:
 
 
 @staff_member_required
-@require_POST
 def trigger_restore(request, run_id):
     """
     Trigger a restore from the specified backup run.
@@ -306,6 +351,9 @@ def trigger_restore(request, run_id):
     To avoid UI race conditions, we create a PENDING restore record synchronously
     before starting the background thread.
     """
+    if request.method != "POST":
+        return _nothing_started(request, "backups:run_detail", run_id)
+
     backup_run = get_object_or_404(
         BackupRun.objects.select_related("target"),
         id=run_id,
@@ -404,7 +452,7 @@ def restore_detail(request, restore_id):
     return render(request, "backups/restore_detail.html", context)
 
 
-@login_required
+@htmx_login_required
 def restore_status(request, restore_id):
     """
     HTMX endpoint to poll restore status.
@@ -475,7 +523,10 @@ def health_status(request):
             schedule_required=True,
         )
     ).prefetch_related(
-        Prefetch("runs", queryset=BackupRun.objects.order_by("-started_at"))
+        Prefetch(
+            "runs",
+            queryset=BackupRun.objects.order_by("-started_at").defer(*UNLISTED_RUN_FIELDS),
+        )
     )
 
     target_statuses = []

@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.contrib.auth.models import User
+from django.db import IntegrityError
 from django.urls import reverse
 from pytest_django.asserts import assertContains, assertNotContains
 from django.utils import timezone
@@ -102,12 +103,17 @@ class TestAnonymousAccess:
         [
             ("post", "trigger_backup", "target_id"),
             ("get", "backup_status", "target_id"),
+            ("get", "run_status", "run_id"),
             ("get", "restore_detail", "restore_id"),
             ("get", "restore_status", "restore_id"),
         ],
     )
     def test_login_required_views_redirect_to_login(self, client, backup_run, method, name, kwarg):
-        obj_id = backup_run.target_id if kwarg == "target_id" else _restore(backup_run).id
+        obj_id = {
+            "target_id": backup_run.target_id,
+            "run_id": backup_run.id,
+            "restore_id": _restore(backup_run).id,
+        }[kwarg]
         url = reverse(f"backups:{name}", kwargs={kwarg: obj_id})
 
         response = getattr(client, method)(url)
@@ -115,6 +121,13 @@ class TestAnonymousAccess:
         assert response.status_code == 302
         assert response["Location"].startswith(f"{LOGIN_URL}?next=")
         assert BackupRun.objects.filter(status=BackupRunStatus.PENDING).count() == 0
+
+        if name != "restore_detail":
+            # htmx would put the login page into the card or badge.
+            response = getattr(client, method)(url, headers={"HX-Request": "true"})
+            assert response.status_code == 200
+            assert response["HX-Refresh"] == "true"
+            assert response.content == b""
 
     def test_trigger_restore_redirects_to_admin_login(self, client, backup_run, fake_thread):
         url = reverse("backups:trigger_restore", kwargs={"run_id": backup_run.id})
@@ -129,16 +142,20 @@ class TestAnonymousAccess:
 
 @pytest.mark.django_db
 class TestMethodRestrictions:
-    def test_trigger_backup_rejects_get(self, user_client, target):
-        response = user_client.get(reverse("backups:trigger_backup", args=[target.id]))
+    """A login that interrupted a click leads to the start URL with GET."""
 
-        assert response.status_code == 405
+    def test_trigger_backup_get_leads_to_the_target(self, user_client, target):
+        response = user_client.get(reverse("backups:trigger_backup", args=[target.id]), follow=True)
+
+        assert response.redirect_chain == [(reverse("backups:target_detail", args=[target.id]), 302)]
+        assert _messages(response) == ["Nothing was started. Please press the button again."]
         assert BackupRun.objects.count() == 0
 
-    def test_trigger_restore_rejects_get(self, staff_client, backup_run):
-        response = staff_client.get(reverse("backups:trigger_restore", args=[backup_run.id]))
+    def test_trigger_restore_get_leads_to_the_run(self, staff_client, backup_run):
+        response = staff_client.get(reverse("backups:trigger_restore", args=[backup_run.id]), follow=True)
 
-        assert response.status_code == 405
+        assert response.redirect_chain == [(reverse("backups:run_detail", args=[backup_run.id]), 302)]
+        assert _messages(response) == ["Nothing was started. Please press the button again."]
         assert RestoreRun.objects.count() == 0
 
 
@@ -185,7 +202,8 @@ class TestTriggerBackup:
             response = user_client.post(reverse("backups:trigger_backup", args=[target.id]))
 
         assert response.status_code == 302
-        assert response["Location"] == reverse("backups:dashboard")
+        # The button for this is on the target page; the dashboard uses htmx.
+        assert response["Location"] == reverse("backups:target_detail", args=[target.id])
         run = BackupRun.objects.get()
         assert run.status == BackupRunStatus.PENDING
         assert run.triggered_by == user.username
@@ -236,6 +254,13 @@ class TestTriggerBackup:
         assert list(BackupRun.objects.all()) == [backup_run]
         fake_thread.assert_not_called()
 
+    def test_simultaneous_start_is_no_refusal(self, user_client, target):
+        """The other request of a double click started the backup; the page shows it running."""
+        with patch("backups.views.BackupRun.objects.create", side_effect=IntegrityError("UNIQUE constraint failed")):
+            response = user_client.post(reverse("backups:trigger_backup", args=[target.id]), follow=True)
+
+        assert _messages(response) == []
+
     def test_scheduling_failure_marks_run_failed(self, user_client, target):
         with patch("backups.views.transaction.on_commit", side_effect=RuntimeError("no hook")):
             response = user_client.post(reverse("backups:trigger_backup", args=[target.id]), follow=True)
@@ -244,6 +269,75 @@ class TestTriggerBackup:
         run = BackupRun.objects.get()
         assert run.status == BackupRunStatus.FAILED
         assert "Failed to start backup thread: no hook" in run.error_message
+
+
+@pytest.mark.django_db
+class TestRunStatus:
+    """The target and run pages poll an active backup and reload when it ends."""
+
+    @pytest.mark.parametrize("status", [BackupRunStatus.PENDING, BackupRunStatus.RUNNING])
+    def test_active_run_is_polled(self, user_client, target, status):
+        run = BackupRun.objects.create(target=target, status=status)
+        url = reverse("backups:run_status", args=[run.id])
+
+        for page in (("target_detail", target.id), ("run_detail", run.id)):
+            html = user_client.get(reverse(f"backups:{page[0]}", args=[page[1]])).content.decode()
+            assert f'hx-get="{url}"' in html
+        response = user_client.get(url)
+
+        assert response.status_code == 204
+        assert "HX-Refresh" not in response
+
+    @pytest.mark.parametrize(
+        "status", [BackupRunStatus.SUCCESS, BackupRunStatus.FAILED, BackupRunStatus.TIMEOUT]
+    )
+    def test_ended_run_reloads_the_page(self, user_client, target, status):
+        run = BackupRun.objects.create(target=target, status=status)
+
+        assert user_client.get(reverse("backups:run_status", args=[run.id]))["HX-Refresh"] == "true"
+        for page in (("target_detail", target.id), ("run_detail", run.id)):
+            html = user_client.get(reverse(f"backups:{page[0]}", args=[page[1]])).content.decode()
+            assert "hx-trigger" not in html
+
+
+@pytest.mark.django_db
+class TestPages:
+    def test_zero_size_and_duration_are_shown(self, user_client, target):
+        now = timezone.now()
+        BackupRun.objects.create(
+            target=target, status=BackupRunStatus.SUCCESS, size_bytes=0, started_at=now, finished_at=now
+        )
+
+        page = user_client.get(reverse("backups:target_detail", args=[target.id]))
+        assertContains(page, "<td>0.0s</td>", html=True)
+        assertContains(page, "<td>0\xa0bytes</td>", html=True)
+        assertContains(user_client.get(reverse("backups:dashboard")), "0\xa0bytes")
+
+    @pytest.mark.parametrize("name", ["dashboard", "health_status"])
+    def test_overview_does_not_load_logs(
+        self, user_client, backup_run, name, django_assert_max_num_queries
+    ):
+        with django_assert_max_num_queries(10) as queries:
+            user_client.get(reverse(f"backups:{name}"))
+
+        runs = [q["sql"] for q in queries.captured_queries if 'FROM "backup_run"' in q["sql"]]
+        assert len(runs) == 1
+        for field in views.UNLISTED_RUN_FIELDS:
+            assert f'"{field}"' not in runs[0]
+
+    def test_controls_have_their_own_names(self, staff_client, backup_run):
+        assertContains(
+            staff_client.get(reverse("backups:dashboard")), 'aria-label="Backup Now: view-target"'
+        )
+        run_page = staff_client.get(reverse("backups:run_detail", args=[backup_run.id]))
+        assertContains(run_page, 'aria-labelledby="restore-dialog-title"')
+        assertContains(run_page, '<h4 id="restore-dialog-title">')
+
+    def test_failed_click_has_a_place_for_its_message(self, user_client, target):
+        page = user_client.get(reverse("backups:dashboard")).content.decode()
+
+        assert '<div class="messages" role="alert">' in page
+        assert "htmx:responseError" in page and "htmx:sendError" in page
 
 
 @pytest.mark.django_db

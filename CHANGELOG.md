@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- The target page and the page of an active backup update themselves when the
+  backup ends. "Backup in progress" used to stay until a manual reload.
+  "Backup Now" on the target page stays there instead of leading to the
+  dashboard.
+
+- After the session has ended, a click or a status request reloads the page and
+  leads to the login. The login form used to appear inside a target card, and
+  logging in after "Backup Now" or "Restore Now" ended on an empty 405 page.
+
+- A click that Echoport did not confirm (no connection, or an error answer) says
+  so. Messages stay in view on a scrolled page. Two simultaneous starts of a
+  backup no longer report a database error although the backup runs.
+
+- Status labels, buttons and links have enough contrast in the light and dark
+  theme. Long target names and paths wrap instead of widening the page or
+  pushing the status off its card. "Backup Now" buttons name their target for
+  screen readers.
+
+- Backups of 0 bytes or 0 seconds show these values instead of "-". The
+  dashboard and `/api/health/` no longer load the logs of all runs.
+
 - The restore page reloads when a live restore ends and then shows its error,
   logs and result; before, only the status changed ("Failed" without a reason).
   It also keeps polling after a request that failed.

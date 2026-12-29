@@ -35,7 +35,7 @@
                     {{ target.last_run.started_at|timesince }} ago
                 </span>
             </div>
-            {% if target.last_run.size_bytes %}
+            {% if target.last_run.size_bytes is not None %}
             <div class="run-size">
                 {{ target.last_run.size_bytes|filesizeformat }}
             </div>
@@ -63,6 +63,7 @@
         {% if target.status == 'active' and not target.active_run %}
         <button
             class="btn btn-primary"
+            aria-label="Backup Now: {{ target.name }}"
             hx-post="{% url 'backups:trigger_backup' target.id %}"
             hx-target="#target-{{ target.id }}"
             hx-swap="outerHTML">

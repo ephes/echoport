@@ -18,6 +18,7 @@ urlpatterns = [
         views.backup_status,
         name="backup_status",
     ),
+    path("runs/<int:run_id>/status/", views.run_status, name="run_status"),
     # Restore endpoints
     path(
         "runs/<int:run_id>/restore/",

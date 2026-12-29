@@ -62,7 +62,10 @@
             <button type="submit" class="btn btn-primary">Backup Now</button>
         </form>
         {% elif active_run %}
-        <p class="running-notice">
+        <p class="running-notice"
+           hx-get="{% url 'backups:run_status' active_run.id %}"
+           hx-trigger="every 2s"
+           hx-swap="none">
             <span class="spinner"></span>
             Backup in progress (Run #{{ active_run.id }})
         </p>
@@ -91,8 +94,8 @@
                     <td><a href="{% url 'backups:run_detail' run.id %}">#{{ run.id }}</a></td>
                     <td><span class="status-badge status-{{ run.status }}">{{ run.get_status_display }}</span></td>
                     <td>{{ run.started_at|date:"Y-m-d H:i" }}</td>
-                    <td>{% if run.duration_seconds %}{{ run.duration_seconds|floatformat:1 }}s{% else %}-{% endif %}</td>
-                    <td>{% if run.size_bytes %}{{ run.size_bytes|filesizeformat }}{% else %}-{% endif %}</td>
+                    <td>{% if run.duration_seconds is not None %}{{ run.duration_seconds|floatformat:1 }}s{% else %}-{% endif %}</td>
+                    <td>{% if run.size_bytes is not None %}{{ run.size_bytes|filesizeformat }}{% else %}-{% endif %}</td>
                     <td>{{ run.get_trigger_display }}</td>
                 </tr>
                 {% endfor %}

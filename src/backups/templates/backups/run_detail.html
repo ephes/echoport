@@ -13,7 +13,12 @@
 
     <div class="run-header">
         <h2>Backup Run #{{ run.id }}</h2>
-        <span class="status-badge status-{{ run.status }}">{{ run.get_status_display }}</span>
+        <span class="status-badge status-{{ run.status }}"
+              {% if run.is_active %}
+              hx-get="{% url 'backups:run_status' run.id %}"
+              hx-trigger="every 2s"
+              hx-swap="none"
+              {% endif %}>{{ run.get_status_display }}</span>
     </div>
 
     {% if run.deletion_pending_at %}
@@ -132,8 +137,8 @@
             Restore Now
         </button>
 
-        <dialog id="restore-dialog" class="confirm-dialog">
-            <h4>Confirm Restore</h4>
+        <dialog id="restore-dialog" class="confirm-dialog" aria-labelledby="restore-dialog-title">
+            <h4 id="restore-dialog-title">Confirm Restore</h4>
             <p>Are you sure you want to restore from this backup?</p>
             <p>This will:</p>
             <ul>
